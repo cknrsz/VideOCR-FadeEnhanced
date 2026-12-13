@@ -4,9 +4,9 @@
 
 Reading a line, locating its visible interval and estimating how quickly it appears are separate tasks. All indices start at zero.
 
-![Good night is visible on frames 1–8 but readable on 3–7](../Pictures/principles/en/frames.svg)
+![Tonight is visible on frames 1–8 but fully readable on 3–7](../Pictures/principles/en/frames.svg)
 
-In this example frame 0 is background. A few strokes appear on frame 1. OCR reads both words only on frames 3–7 and traces remain on frame 8. The visible interval is `[1, 9)`. Using recognition alone would lose both edges.
+In this example frame 0 is background. A few strokes appear on frame 1. Frame 2 misses the start and reads only `night`. OCR reads the full word only on frames 3–7, and traces remain on frame 8. The visible interval is `[1, 9)`. Using recognition alone would lose both edges.
 
 ## Find representative images
 
