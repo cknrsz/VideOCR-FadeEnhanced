@@ -2,19 +2,22 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import wordninja_enhanced as wordninja
 from opencc import OpenCC
 
 from . import utils
 
+if TYPE_CHECKING:
+    from .fade_estimation import FadeEstimate
+
 
 @dataclass
 class PredictedText:
     __slots__ = 'bounding_box', 'confidence', 'text'
     bounding_box: list[list[float]]
-    confidence: float
+    confidence: float | None
     text: str
 
 
@@ -23,7 +26,7 @@ class PredictedFrames:
     end_index: int
     zone_index: int
     lines: list[list[PredictedText]]
-    confidence: float  # total confidence of all words
+    confidence: float | None  # total confidence of all words
     text: str
     _converter = OpenCC('t2s')
 
@@ -33,6 +36,26 @@ class PredictedFrames:
         self.end_index = index
         self.zone_index = zone_index
         self.lines: list[list[PredictedText]] = []
+
+        if ocr_engine == 'hayai':
+            words = [PredictedText(box, None, text) for box, (text, _) in pred_data[0] if text]
+            lines_of_words: list[list[PredictedText]] = []
+            for word in words:
+                placed = False
+                for line in lines_of_words:
+                    if utils.is_on_same_line(word, line[0]):
+                        line.append(word)
+                        placed = True
+                        break
+                if not placed:
+                    lines_of_words.append([word])
+            lines_of_words.sort(key=lambda line: min(p[1] for p in line[0].bounding_box))
+            for line in lines_of_words:
+                line.sort(key=lambda word: word.bounding_box[0][0], reverse=utils.is_language_rtl(lang))
+            self.lines = lines_of_words
+            self.text = '\n'.join(' '.join(word.text for word in line) for line in self.lines)
+            self.confidence = None
+            return
 
         all_words: list[PredictedText] = []
         for word_pred in pred_data[0]:
@@ -69,7 +92,7 @@ class PredictedFrames:
         self.lines = lines_of_words
 
         if self.lines:
-            total_conf = sum(word.confidence for line in self.lines for word in line)
+            total_conf = sum(word.confidence or 0. for line in self.lines for word in line)
             word_count = sum(len(line) for line in self.lines)
             self.confidence = total_conf / word_count if word_count > 0 else 0
         else:
@@ -93,26 +116,35 @@ class PredictedSubtitle:
     _language_model: wordninja.LanguageModel | None
 
     def __init__(self, frames: list[PredictedFrames], zone_index: int, sim_threshold: int, lang: str, language_model: wordninja.LanguageModel | None):
-        self.frames = [f for f in frames if f.confidence > 0]
+        self.frames = [f for f in frames if (bool(f.text) if f.confidence is None else f.confidence > 0)]
         self.frames.sort(key=lambda frame: frame.start_index)
         self.zone_index = zone_index
         self.sim_threshold = sim_threshold
         self.lang = lang
         self._language_model = language_model
+        self.visible_indices: tuple[int, int] | None = None
+        self.visible_start: float | None = None
+        self.visible_end_exclusive: float | None = None
+        self.fade_in: FadeEstimate | None = None
+        self.fade_out: FadeEstimate | None = None
 
         if self.frames:
-            self.text = max(self.frames, key=lambda f: f.confidence).text
+            self.text = max(self.frames, key=lambda f: f.confidence or 0.).text
         else:
             self.text = ''
 
     @property
     def index_start(self) -> int:
+        if self.visible_indices is not None:
+            return self.visible_indices[0]
         if self.frames:
             return self.frames[0].start_index
         return 0
 
     @property
     def index_end(self) -> int:
+        if self.visible_indices is not None:
+            return self.visible_indices[1] - 1
         if self.frames:
             return max(f.end_index for f in self.frames)
         return 0
@@ -120,13 +152,13 @@ class PredictedSubtitle:
     def is_similar_to(self, other: PredictedSubtitle) -> bool:
         return utils.levenshtein_ratio(self.text.replace(' ', ''), other.text.replace(' ', ''), self.sim_threshold) >= self.sim_threshold
 
-    def finalize_text(self, post_processing: bool) -> None:
+    def finalize_text(self, post_processing: bool, *, evidence_frames: list[PredictedFrames] | None = None) -> None:
         text_counts: Counter[str] = Counter()
         text_confidences: dict[str, list[float]] = defaultdict(list)
 
-        for frame in self.frames:
+        for frame in self.frames if evidence_frames is None else evidence_frames:
             text_counts[frame.text] += 1
-            text_confidences[frame.text].append(frame.confidence)
+            text_confidences[frame.text].append(frame.confidence or 0.)
 
         max_count = max(text_counts.values())
         candidates = [text for text, count in text_counts.items() if count == max_count]

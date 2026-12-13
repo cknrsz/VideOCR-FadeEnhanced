@@ -1,33 +1,26 @@
 #!/bin/bash
+set -eu
 
-# Get the absolute path of the folder where the script is located
+DATA_HOME="${XDG_DATA_HOME:-}"
+[[ "$DATA_HOME" == /* ]] || DATA_HOME="$HOME/.local/share"
+DESKTOP_DIR="$DATA_HOME/applications"
+DESKTOP_FILE="$DESKTOP_DIR/VideOCR-FadeEnhanced.desktop"
+
 APPDIR="$(cd "$(dirname "$0")" && pwd)"
 EXEC="$APPDIR/VideOCR.bin"
 ICON="$APPDIR/VideOCR.png"
-DESKTOP_DIR="$HOME/.local/share/applications"
-DESKTOP_FILE="$DESKTOP_DIR/VideOCR.desktop"
 PORTABLE_FLAG="$APPDIR/portable_mode.txt"
-
-# Define config and log directories
-CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/VideOCR"
-LOG_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/VideOCR"
-
-# Check for and remove old configurations/logs to ensure a clean install
-if [ -d "$CONFIG_DIR" ] || [ -d "$LOG_DIR" ]; then
-    echo "Old version data found. Cleaning up old configuration and logs..."
-    rm -rf "$CONFIG_DIR"
-    rm -rf "$LOG_DIR"
-fi
-
+[[ -x "$EXEC" && -f "$ICON" ]] || exit 1
+[[ ! -L "$DESKTOP_FILE" ]] || exit 1
 # Make sure the applications directory exists
 mkdir -p "$DESKTOP_DIR"
 
 # Create the .desktop file
 cat > "$DESKTOP_FILE" <<EOL
 [Desktop Entry]
-Name=VideOCR
+Name=VideOCR-FadeEnhanced
 Comment=Extract hardcoded subtitles from video
-Exec=$EXEC
+Exec="$EXEC"
 Icon=$ICON
 Terminal=false
 Type=Application
@@ -36,12 +29,8 @@ StartupNotify=true
 EOL
 
 chmod +x "$DESKTOP_FILE"
-update-desktop-database "$HOME/.local/share/applications" 2>/dev/null
-
-if [ -f "$PORTABLE_FLAG" ]; then
-    rm "$PORTABLE_FLAG"
-    echo "Removed portable flag. Settings will now be saved to ~/.config/VideOCR/"
+update-desktop-database "$DESKTOP_DIR" 2>/dev/null || true
+if [[ -f "$PORTABLE_FLAG" ]]; then
+    rm -- "$PORTABLE_FLAG"
 fi
-
-echo "Installed VideOCR desktop shortcut to:"
-echo "$DESKTOP_FILE"
+echo "Installed VideOCR-FadeEnhanced shortcut at $DESKTOP_FILE"

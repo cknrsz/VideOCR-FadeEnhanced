@@ -12,8 +12,8 @@
 #endif
 
 
-#define MyAppName "VideOCR"
-#define MyAppURL "https://github.com/timminator/VideOCR"
+#define MyAppName "VideOCR-FadeEnhanced"
+#define MyAppURL "https://github.com/cknrsz/VideOCR-FadeEnhanced"
 #define MyAppExeName "VideOCR.exe"
 #define MyInstallerVersion MyAppVersion + ".0"
 #define MyAppCopyright "timminator"
@@ -22,29 +22,35 @@
 #ifdef UseSignTool
 SignTool=signtool
 #endif
-AppId={{A8B0CA74-8EC9-4D6F-AB00-51C9BF6808B9}
+AppId={{9D80AFAB-9C59-467A-9266-21E7D5204469}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 VersionInfoVersion={#MyInstallerVersion}
 AppCopyright={#MyAppCopyright}
 AppPublisherURL={#MyAppURL}
-AppSupportURL={#MyAppURL}
-AppUpdatesURL={#MyAppURL}
-DefaultDirName={commonpf64}\{#MyAppName}
+AppSupportURL={#MyAppURL}/issues
+AppUpdatesURL={#MyAppURL}/releases
+DefaultDirName={autopf}\{#MyAppName}
 DefaultGroupName={#MyAppName}
 UsePreviousAppDir=yes
 LicenseFile=..\..\LICENSE
 DisableProgramGroupPage=yes
 PrivilegesRequired=admin
+PrivilegesRequiredOverridesAllowed=commandline
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+ArchiveExtraction=full
+UsePreviousSetupType=yes
 OutputDir={#OutputDir}
 OutputBaseFilename={#OutputBaseFilename}
 SetupIconFile=..\VideOCR.ico
-Compression=lzma2/ultra64
-InternalCompressLevel=ultra64
+Compression=lzma2/normal
+InternalCompressLevel=normal
 SolidCompression=yes
 LZMAUseSeparateProcess=yes
 LZMANumBlockThreads=6
-WizardStyle=classic
+WizardStyle=modern
+WizardSizePercent=125
 UninstallDisplayName={#MyAppName}
 UninstallDisplayIcon={app}\{#MyAppExeName}
 LanguageDetectionMethod=uilanguage
@@ -52,170 +58,123 @@ LanguageDetectionMethod=uilanguage
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "german"; MessagesFile: "compiler:Languages\German.isl"
+#if FileExists(AddBackslash(CompilerPath) + "Languages\ChineseSimplified.isl")
 Name: "chinesesimplified"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
+#endif
 Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
 Name: "french"; MessagesFile: "compiler:Languages\French.isl"
 Name: "portuguese"; MessagesFile: "compiler:Languages\Portuguese.isl"
 Name: "italian"; MessagesFile: "compiler:Languages\Italian.isl"
 Name: "arabic"; MessagesFile: "compiler:Languages\Arabic.isl"
 Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
+#if FileExists(AddBackslash(CompilerPath) + "Languages\Indonesian.isl")
 Name: "indonesian"; MessagesFile: "compiler:Languages\Indonesian.isl"
+#endif
 Name: "Thai"; MessagesFile: "compiler:Languages\Thai.isl"
 Name: "Korean"; MessagesFile: "compiler:Languages\Korean.isl"
 Name: "japanese"; MessagesFile: "compiler:Languages\Japanese.isl"
+#if FileExists(AddBackslash(CompilerPath) + "Languages\Vietnamese.isl")
 Name: "vietnamese"; MessagesFile: "compiler:Languages\Vietnamese.isl"
+#endif
 Name: "slovenian"; MessagesFile: "compiler:Languages\Slovenian.isl"
 
-[Dirs]
-Name: "{app}"; Permissions: everyone-full
+[Files]
+#include ComponentFiles
+
+[Types]
+Name: "standard"; Description: "Standard - Small, Medium and Google Lens"
+Name: "custom"; Description: "Custom"; Flags: iscustom
+
+[Components]
+Name: "core"; Description: "VideOCR-FadeEnhanced - runtime and shared language files"; Types: standard custom; Flags: fixed
+Name: "dsmall"; Description: "DET Small - fast detection"; Types: standard
+Name: "dmedium"; Description: "DET Medium (Server) - higher accuracy"; Types: standard
+Name: "dmanga"; Description: "DET Manga - illustrated text"
+Name: "rsmall"; Description: "REC Small - fast recognition"; Types: standard
+Name: "rmedium"; Description: "REC Medium (Server) - higher accuracy"; Types: standard
+Name: "lens"; Description: "REC Google Lens - online (sends images to Google)"; Types: standard
+Name: "rmanga"; Description: "REC Manga - illustrated text"
+#ifdef HayaiFiles
+Name: "hayai"; Description: "REC Hayai v2.7 - Japanese (requires 3 Hayai ZIPs next to Setup)"
+#endif
 
 [Files]
-Source: "{#SourceDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#SourceDir}\*.*"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#SourceDir}\*"; DestDir: "{app}"; Components: core; Excludes: "portable_mode.txt,videocr_gui_config.ini,hayai\*,Chrome-Lens-OCR-*\*,PP-OCRv6_*_det\*,PP-OCRv6_*_rec\*"; Flags: ignoreversion recursesubdirs
+Source: "{#SourceDir}\{#LensDir}\*"; DestDir: "{app}\{#LensDir}"; Components: lens; Flags: ignoreversion recursesubdirs
+Source: "{#SourceDir}\PaddleOCR.PP-OCRv6.support.files\det\PP-OCRv6_small_det\*"; DestDir: "{app}\PaddleOCR.PP-OCRv6.support.files\det\PP-OCRv6_small_det"; Components: dsmall; Flags: ignoreversion recursesubdirs
+Source: "{#SourceDir}\PaddleOCR.PP-OCRv6.support.files\det\PP-OCRv6_medium_det\*"; DestDir: "{app}\PaddleOCR.PP-OCRv6.support.files\det\PP-OCRv6_medium_det"; Components: dmedium; Flags: ignoreversion recursesubdirs
+Source: "{#SourceDir}\PaddleOCR.PP-OCRv6.support.files\det\PP-OCRv6_manga_det\*"; DestDir: "{app}\PaddleOCR.PP-OCRv6.support.files\det\PP-OCRv6_manga_det"; Components: dmanga; Flags: ignoreversion recursesubdirs
+Source: "{#SourceDir}\PaddleOCR.PP-OCRv6.support.files\rec\PP-OCRv6_small_rec\*"; DestDir: "{app}\PaddleOCR.PP-OCRv6.support.files\rec\PP-OCRv6_small_rec"; Components: rsmall; Flags: ignoreversion recursesubdirs
+Source: "{#SourceDir}\PaddleOCR.PP-OCRv6.support.files\rec\PP-OCRv6_medium_rec\*"; DestDir: "{app}\PaddleOCR.PP-OCRv6.support.files\rec\PP-OCRv6_medium_rec"; Components: rmedium; Flags: ignoreversion recursesubdirs
+Source: "{#SourceDir}\PaddleOCR.PP-OCRv6.support.files\rec\PP-OCRv6_manga_rec\*"; DestDir: "{app}\PaddleOCR.PP-OCRv6.support.files\rec\PP-OCRv6_manga_rec"; Components: rmanga; Flags: ignoreversion recursesubdirs
 
-[InstallDelete]
-Type: files; Name: "{commonprograms}\(Default)\VideOCR.lnk"
-Type: dirifempty; Name: "{commonprograms}\(Default)"
-Type: filesandordirs; Name: "{app}"
 
-[UninstallDelete]
-Type: files; Name: "{app}\videocr_gui_config.ini"
-Type: filesandordirs; Name: "{userappdata}\VideOCR"
-Type: filesandordirs; Name: "{localappdata}\VideOCR"
 
 [Code]
-function GetToken(const S: string; Index: Integer): Integer;
-var
-  i, Count, StartPos: Integer;
-  Part: string;
+function CheckModels: String;
 begin
-  Count := 0;
-  StartPos := 1;
-  for i := 1 to Length(S) + 1 do
-  begin
-    if (i > Length(S)) or (S[i] = '.') then
-    begin
-      if Count = Index then
-      begin
-        Part := Copy(S, StartPos, i - StartPos);
-        Result := StrToIntDef(Part, 0);
-        Exit;
-      end;
-      Count := Count + 1;
-      StartPos := i + 1;
-    end;
+  Result := '';
+  if not WizardIsComponentSelected('dsmall or dmedium or dmanga') then
+    Result := 'Select at least one DET model.'
+  else if not WizardIsComponentSelected('rsmall or rmedium or rmanga or lens' +
+#ifdef HayaiFiles
+    ' or hayai' +
+#endif
+    '') then
+    Result := 'Select at least one REC model.';
+#ifdef HayaiFiles
+  if WizardIsComponentSelected('hayai') then begin
+    if not WizardIsComponentSelected('dmedium or dmanga') then
+      Result := 'Hayai requires Medium or Manga DET.'
+    else if not (FileExists(ExpandConstant('{src}\{#Hayai1}')) and
+                 FileExists(ExpandConstant('{src}\{#Hayai2}')) and
+                 FileExists(ExpandConstant('{src}\{#Hayai3}'))) then
+      Result := 'Place all three matching Hayai ZIP files next to Setup, or uncheck Hayai.';
   end;
-  Result := 0;
+#endif
 end;
 
-function VersionCompare(OldVersion, NewVersion: string): Integer;
-var
-  OldMajor, OldMinor, OldPatch: Integer;
-  NewMajor, NewMinor, NewPatch: Integer;
+function NextButtonClick(CurPageID: Integer): Boolean;
+var Problem: String;
 begin
-  OldMajor := GetToken(OldVersion, 0);
-  OldMinor := GetToken(OldVersion, 1);
-  OldPatch := GetToken(OldVersion, 2);
-
-  NewMajor := GetToken(NewVersion, 0);
-  NewMinor := GetToken(NewVersion, 1);
-  NewPatch := GetToken(NewVersion, 2);
-
-  if OldMajor <> NewMajor then
-    Result := OldMajor - NewMajor
-  else if OldMinor <> NewMinor then
-    Result := OldMinor - NewMinor
-  else
-    Result := OldPatch - NewPatch;
-end;
-
-function GetInstalledVersion(): string;
-var
-  UninstallKey: string;
-begin
-  UninstallKey := 'Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{A8B0CA74-8EC9-4D6F-AB00-51C9BF6808B9}_is1';
-
-  if RegQueryStringValue(HKEY_LOCAL_MACHINE, UninstallKey, 'DisplayVersion', Result) then
-    Exit;
-  if RegQueryStringValue(HKEY_CURRENT_USER, UninstallKey, 'DisplayVersion', Result) then
-    Exit;
-
-  Result := '0.0.0';
-end;
-
-procedure CurStepChanged(CurStep: TSetupStep);
-var
-  ConfigPath, OldVersion: string;
-  SelectedLanguage: string;
-begin
-  if CurStep = ssInstall then
-  begin
-    OldVersion := GetInstalledVersion();
-
-    if VersionCompare(OldVersion, '1.6.0') < 0 then
-    begin
-      ConfigPath := ExpandConstant('{userappdata}\\VideOCR\\videocr_gui_config.ini');
-      if FileExists(ConfigPath) then
-        DeleteFile(ConfigPath);
-    end;
-  end;
-
-  if CurStep = ssPostInstall then
-  begin
-    ConfigPath := ExpandConstant('{userappdata}\\VideOCR\\videocr_gui_config.ini');
-
-    if not FileExists(ConfigPath) then
-    begin
-      SelectedLanguage := ActiveLanguage();
-
-      case SelectedLanguage of
-        'german':            SetIniString('Settings', '--language', 'de', ConfigPath);
-        'chinesesimplified': SetIniString('Settings', '--language', 'ch', ConfigPath);
-        'spanish':           SetIniString('Settings', '--language', 'es', ConfigPath);
-        'french':            SetIniString('Settings', '--language', 'fr', ConfigPath);
-        'portuguese':        SetIniString('Settings', '--language', 'pt', ConfigPath);
-        'italian':           SetIniString('Settings', '--language', 'it', ConfigPath);
-        'arabic':            SetIniString('Settings', '--language', 'ar', ConfigPath);
-        'russian':           SetIniString('Settings', '--language', 'ru', ConfigPath);
-        'indonesian':        SetIniString('Settings', '--language', 'id', ConfigPath);
-        'Thai':              SetIniString('Settings', '--language', 'th', ConfigPath);
-        'Korean':            SetIniString('Settings', '--language', 'ko', ConfigPath);
-        'japanese':          SetIniString('Settings', '--language', 'ja', ConfigPath);
-        'vietnamese':        SetIniString('Settings', '--language', 'vi', ConfigPath);
-        'slovenian':         SetIniString('Settings', '--language', 'sl', ConfigPath);
-      else
-        SetIniString('Settings', '--language', 'en', ConfigPath);
-      end;
-    end;
+  Result := True;
+  if CurPageID = wpSelectComponents then begin
+    Problem := CheckModels;
+    Result := Problem = '';
+    if not Result then MsgBox(Problem, mbError, MB_OK);
   end;
 end;
 
-procedure DeleteTempFolders;
-var
-  FindRec: TFindRec;
-  TempPath: string;
+function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
-  TempPath := GetTempDir;
-  if FindFirst(TempPath + 'videocr_temp_*', FindRec) then
-  begin
-    try
-      repeat
-        DelTree(TempPath + FindRec.Name, True, True, True);
-      until not FindNext(FindRec);
-    finally
-      FindClose(FindRec);
-    end;
+  Result := CheckModels;
+  if FileExists(ExpandConstant('{app}\portable_mode.txt')) or
+     (FileExists(ExpandConstant('{app}\VideOCR.exe')) and
+      not FileExists(ExpandConstant('{app}\FadeEnhanced.install'))) then
+    Result := 'Select a separate installation folder.';
+end;
+
+procedure CurStepChanged(Step: TSetupStep);
+var
+  Lines: TArrayOfString;
+  I, Delimiter: Integer;
+  Component, Relative: String;
+begin
+  if Step <> ssPostInstall then Exit;
+  if not FileExists(ExpandConstant('{app}\FadeEnhanced.install')) then Exit;
+  ExtractTemporaryFile('managed.txt');
+  if not LoadStringsFromFile(ExpandConstant('{tmp}\managed.txt'), Lines) then Exit;
+  for I := 0 to GetArrayLength(Lines) - 1 do begin
+    Delimiter := Pos('|', Lines[I]);
+    Component := Copy(Lines[I], 1, Delimiter - 1);
+    Relative := Copy(Lines[I], Delimiter + 1, MaxInt);
+    if (Delimiter > 1) and not WizardIsComponentSelected(Component) then
+      DeleteFile(ExpandConstant('{app}\') + Relative);
   end;
 end;
 
-procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
-begin
-  if CurUninstallStep = usUninstall then
-  begin
-    DeleteTempFolders;
-  end;
-end;
+[Files]
+Source: "..\..\_version.py"; DestDir: "{app}"; DestName: "FadeEnhanced.install"; Flags: ignoreversion
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}";

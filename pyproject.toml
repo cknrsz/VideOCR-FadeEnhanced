@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "VideOCR"
 dynamic = ["version"]
-description = "Extract hardcoded subtitles from videos via a simple GUI using machine learning."
+description = "VideOCR-FadeEnhanced is an unofficial, independently maintained fork of VideOCR focused on accurate hardcoded subtitle extraction, frame-level subtitle visibility analysis, temporal refinement, and fade-in/fade-out reconstruction."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -22,6 +22,7 @@ dependencies = [
     "av",
     "cpuid",
     "Fast-SSIM",
+    "numpy",
     "opencc",
     "psutil",
     "PySimpleGUI",
@@ -56,10 +57,10 @@ all = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/timminator/VideOCR"
-documentation = "https://github.com/timminator/VideOCR/blob/master/README.md"
-Repository = "https://github.com/timminator/VideOCR.git"
-Issues = "https://github.com/timminator/VideOCR/issues"
+Homepage = "https://github.com/cknrsz/VideOCR-FadeEnhanced"
+documentation = "https://github.com/cknrsz/VideOCR-FadeEnhanced#readme"
+Repository = "https://github.com/cknrsz/VideOCR-FadeEnhanced.git"
+Issues = "https://github.com/cknrsz/VideOCR-FadeEnhanced/issues"
 
 [tool.mypy]
 strict = true

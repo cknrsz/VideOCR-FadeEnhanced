@@ -27,6 +27,7 @@ from typing import Callable
 from wakepy import keep
 
 from videocr import save_subtitles_to_file, utils
+from videocr.frame_change import DEFAULT_BLOCK_SIZE, DEFAULT_FRAME_CHANGE_METHOD, DEFAULT_MAE_THRESHOLD
 from videocr.lang_dictionaries import GOOGLE_LENS_LANGS, PADDLEOCR_LANGS
 
 
@@ -87,6 +88,13 @@ def restricted_float(min_val: float | None = None, max_val: float | None = None)
     return validator
 
 
+def valid_mae_threshold(arg: str) -> float:
+    value = restricted_float(0, 255)(arg)
+    if not 0 <= value <= 255:
+        raise argparse.ArgumentTypeError("MAE Threshold must be a finite number from 0 to 255.")
+    return value
+
+
 def valid_time_string(arg: str) -> str:
     if not arg:
         return ""
@@ -110,7 +118,14 @@ def main() -> None:
     parser = argparse.ArgumentParser(description='Extract subtitles from a video using PaddleOCR or Google Lens.')
 
     parser.add_argument('--video_path', type=valid_video_path, required=True, help='Path to the video file')
-    parser.add_argument('--output', type=valid_output_path, default='subtitle.srt', help='Output SRT file path (default: subtitle.srt)')
+    parser.add_argument('--output', type=valid_output_path, help='Output subtitle file path (default: subtitle.srt or subtitle.ass)')
+    parser.add_argument('--subtitle_format', choices=['srt', 'ass'], help='Subtitle format (defaults to the output path extension)')
+    parser.add_argument('--refine_subtitle_tracks', nargs='?', const=True, type=lambda x: x.lower() == 'true', default=False,
+                        help='Recover subtitle boundaries and attach missed or incomplete frames (default: false)')
+    parser.add_argument('--restore_fade_animation', nargs='?', const=True, type=lambda x: x.lower() == 'true', default=False,
+                        help='Estimate fade-in/out and emit ASS animation. Requires boundary recovery and ASS output.')
+    parser.add_argument('--refinement_debug', type=valid_output_path,
+                        help='Write recovery evidence and decisions as JSON Lines. Without boundary recovery, analyze only.')
     parser.add_argument('--ocr_engine', type=str, choices=['paddleocr', 'google_lens'], default='paddleocr', help='OCR engine to use in the recognition step (default: paddleocr)')
     parser.add_argument('--lang', type=str, default='en', help='OCR language code (default: en)')
     parser.add_argument('--time_start', type=valid_time_string, default='0:00', help='Start time (MM:SS or HH:MM:SS)')
@@ -122,8 +137,16 @@ def main() -> None:
     parser.add_argument('--use_gpu', type=lambda x: x.lower() == 'true', default=False, help='Enable GPU usage (default: false)')
     parser.add_argument('--use_angle_cls', type=lambda x: x.lower() == 'true', default=False, help='Enable Classification (PaddleOCR only, default: false)')
     parser.add_argument('--use_server_model', type=lambda x: x.lower() == 'true', default=False, help='Enable usage of server model (default: false)')
+    parser.add_argument('--det_model', choices=['standard', 'server', 'manga'], default=None, help='PaddleOCR text detection model (standard, server, or manga)')
+    parser.add_argument('--rec_model', choices=['standard', 'server', 'manga', 'hayai'], default=None, help='Recognition model. Hayai requires horizontal Japanese, Manga/Server DET and no angle classification. Confidence threshold applies to Paddle REC.')
     parser.add_argument('--brightness_threshold', type=restricted_int(0, 255), default=None, help='Brightness threshold')
     parser.add_argument('--ssim_threshold', type=restricted_int(0, 100), default=94, help='SSIM similarity threshold for initial frame filtering in Step 1 (default: 94)')
+    parser.add_argument('--frame_change_method', choices=['ssim', 'block_mae'], default=DEFAULT_FRAME_CHANGE_METHOD,
+                        help='Initial frame filtering method (default: ssim)')
+    parser.add_argument('--block_size', type=restricted_int(min_val=1), default=DEFAULT_BLOCK_SIZE,
+                        help='Block MAE window edge in pixels (default: 8)')
+    parser.add_argument('--mae_threshold', type=valid_mae_threshold, default=DEFAULT_MAE_THRESHOLD,
+                        help='Block MAE change threshold on the 0-255 scale (default: 2.5)')
     parser.add_argument('--subtitle_position', type=str, choices=['center', 'left', 'right', 'any'], default='center', help='Subtitle position alignment (default: center)')
     parser.add_argument('--frames_to_skip', type=restricted_int(min_val=0), default=1, help='Frames to skip (default: 1)')
     parser.add_argument('--normalize_to_simplified_chinese', type=lambda x: x.lower() == 'true', default=True, help='Normalize Traditional Chinese characters to Simplified Chinese (default: true)')
@@ -144,8 +167,12 @@ def main() -> None:
     parser.add_argument('--allow_system_sleep', type=lambda x: x.lower() == 'true', default=False, help='Allow the system to sleep during processing (default: false)')
     parser.add_argument('--save_ocr_images', type=lambda x: x.lower() == 'true', default=False, help='Save annotated detection and recognition images to disk. Recognition output is PaddleOCR only; not yet supported for Google Lens (default: false)')
     parser.add_argument('--ocr_images_output_dir', type=valid_output_dir_path, default='ocr_images', help='Directory to save OCR images to when --save_ocr_images is enabled (default: ocr_images)')
+    parser.add_argument('--log_level', choices=['off', 'basic', 'enhanced'], default=None, help='Diagnostic logging level: off, basic, or enhanced (default: enhanced if --save_ocr_images is true, otherwise off)')
+    parser.add_argument('--log_dir', type=valid_output_dir_path, default=None, help='Root directory for diagnostic OCR logs (defaults to --ocr_images_output_dir)')
 
     args = parser.parse_args()
+    if args.output is None:
+        args.output = f'subtitle.{args.subtitle_format or "srt"}'
 
     try:
         if args.ocr_engine == 'paddleocr':
@@ -207,6 +234,8 @@ def main() -> None:
                 use_gpu=args.use_gpu,
                 use_angle_cls=args.use_angle_cls,
                 use_server_model=args.use_server_model,
+                det_model=args.det_model,
+                rec_model=args.rec_model,
                 brightness_threshold=args.brightness_threshold,
                 ssim_threshold=args.ssim_threshold,
                 subtitle_position=args.subtitle_position,
@@ -219,7 +248,16 @@ def main() -> None:
                 disable_stitching=args.disable_stitching,
                 subtitle_alignments=[args.subtitle_alignment, args.subtitle_alignment2],
                 save_ocr_images=args.save_ocr_images,
-                ocr_images_output_dir=args.ocr_images_output_dir
+                ocr_images_output_dir=args.ocr_images_output_dir,
+                frame_change_method=args.frame_change_method,
+                block_size=args.block_size,
+                mae_threshold=args.mae_threshold,
+                subtitle_format=args.subtitle_format,
+                refine_subtitle_tracks=args.refine_subtitle_tracks,
+                restore_fade_animation=args.restore_fade_animation,
+                refinement_debug=args.refinement_debug,
+                log_level=args.log_level,
+                log_dir=args.log_dir
             )
     except ValueError as e:
         print(f"Error: {e}")

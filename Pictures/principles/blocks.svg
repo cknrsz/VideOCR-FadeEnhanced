@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="320" viewBox="0 0 960 320" role="img" aria-labelledby="title" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" text-anchor="middle">
+<title id="title">一个问号出现时，哪一小块变化最大？</title>
+<rect x="0" y="0" width="960" height="320" rx="16" fill="#f3f7fa"/><rect x="24" y="18" width="56" height="36" rx="8" fill="#087568"/><text x="52" y="44" font-size="21" fill="#ffffff" font-weight="700" opacity="1">02</text><g text-anchor="start"><text x="96" y="45" font-size="26" fill="#162f49" font-weight="700" opacity="1">一个问号出现时，哪一小块变化最大？</text></g>
+<text x="250" y="99" font-size="22" fill="#087568" font-weight="700" opacity="1">前一帧</text><rect x="30" y="115" width="440" height="144" rx="8" fill="#152c44"/><text x="250" y="215" font-size="46" fill="#ffffff" font-weight="700" opacity="1">真的</text><path d="M70 115v144" stroke="#58748b" stroke-width="1" stroke-dasharray="none" fill="none"/>
+<path d="M110 115v144" stroke="#58748b" stroke-width="1" stroke-dasharray="none" fill="none"/>
+<path d="M150 115v144" stroke="#58748b" stroke-width="1" stroke-dasharray="none" fill="none"/>
+<path d="M190 115v144" stroke="#58748b" stroke-width="1" stroke-dasharray="none" fill="none"/>
+<path d="M230 115v144" stroke="#58748b" stroke-width="1" stroke-dasharray="none" fill="none"/>
+<path d="M270 115v144" stroke="#58748b" stroke-width="1" stroke-dasharray="none" fill="none"/>
+<path d="M310 115v144" stroke="#58748b" stroke-width="1" stroke-dasharray="none" fill="none"/>
+<path d="M350 115v144" stroke="#58748b" stroke-width="1" stroke-dasharray="none" fill="none"/>
+<path d="M390 115v144" stroke="#58748b" stroke-width="1" stroke-dasharray="none" fill="none"/>
+<path d="M430 115v144" stroke="#58748b" stroke-width="1" stroke-dasharray="none" fill="none"/><path d="M30 151h440" stroke="#58748b" stroke-width="1" stroke-dasharray="none" fill="none"/>
+<path d="M30 187h440" stroke="#58748b" stroke-width="1" stroke-dasharray="none" fill="none"/>
+<path d="M30 223h440" stroke="#58748b" stroke-width="1" stroke-dasharray="none" fill="none"/><path d="M310 151h40v72h-40Z" stroke="#66efda" stroke-width="3" stroke-dasharray="none" fill="none"/>
+<text x="710" y="99" font-size="22" fill="#087568" font-weight="700" opacity="1">后一帧</text><rect x="490" y="115" width="440" height="144" rx="8" fill="#152c44"/><text x="710" y="215" font-size="46" fill="#ffffff" font-weight="700" opacity="1">真的</text><text x="790" y="215" font-size="46" fill="#ffbd73" font-weight="700" opacity="1">?</text><path d="M530 115v144" stroke="#58748b" stroke-width="1" stroke-dasharray="none" fill="none"/>
+<path d="M570 115v144" stroke="#58748b" stroke-width="1" stroke-dasharray="none" fill="none"/>
+<path d="M610 115v144" stroke="#58748b" stroke-width="1" stroke-dasharray="none" fill="none"/>
+<path d="M650 115v144" stroke="#58748b" stroke-width="1" stroke-dasharray="none" fill="none"/>
+<path d="M690 115v144" stroke="#58748b" stroke-width="1" stroke-dasharray="none" fill="none"/>
+<path d="M730 115v144" stroke="#58748b" stroke-width="1" stroke-dasharray="none" fill="none"/>
+<path d="M770 115v144" stroke="#58748b" stroke-width="1" stroke-dasharray="none" fill="none"/>
+<path d="M810 115v144" stroke="#58748b" stroke-width="1" stroke-dasharray="none" fill="none"/>
+<path d="M850 115v144" stroke="#58748b" stroke-width="1" stroke-dasharray="none" fill="none"/>
+<path d="M890 115v144" stroke="#58748b" stroke-width="1" stroke-dasharray="none" fill="none"/><path d="M490 151h440" stroke="#58748b" stroke-width="1" stroke-dasharray="none" fill="none"/>
+<path d="M490 187h440" stroke="#58748b" stroke-width="1" stroke-dasharray="none" fill="none"/>
+<path d="M490 223h440" stroke="#58748b" stroke-width="1" stroke-dasharray="none" fill="none"/><path d="M770 151h40v72h-40Z" stroke="#ffbd73" stroke-width="3" stroke-dasharray="none" fill="none"/><text x="480" y="298" font-size="21" fill="#162f49" font-weight="500" opacity="1">整幅画面几乎一样，问号所在的小块却明显变了。</text>
+</svg>

@@ -1,12 +1,12 @@
 name: 🐛 Bug Report
-description: Report a problem in VideOCR
+description: Report a problem in VideOCR-FadeEnhanced
 labels: [bug]
 
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for reporting a bug in VideOCR!  
+        Thanks for reporting a bug in VideOCR-FadeEnhanced!
         Please fill out the following information so we can reproduce and fix the issue.
 
   - type: checkboxes
@@ -16,7 +16,7 @@ body:
       options:
         - label: I have searched existing issues to avoid duplicates
           required: true
-        - label: I am using the latest version of VideOCR
+        - label: I am using the current development snapshot or have specified the revision below
           required: true
 
   - type: textarea
@@ -52,8 +52,8 @@ body:
     id: logs
     attributes:
       label: Screenshots / Logs
-      description: Add screenshots, error logs, or console output
-      placeholder: Drag and drop screenshots or paste logs here
+      description: Remove personal paths, credentials, subtitle text and private images before sharing.
+      placeholder: Share only redacted excerpts you have permission to publish
     validations:
       required: false
 
@@ -64,7 +64,7 @@ body:
       description: Please specify the details of your setup.
       placeholder: |
         OS: Windows 11 / Ubuntu 22.04
-        VideOCR version: 1.4.0
+        VideOCR-FadeEnhanced version or commit: ...
         GPU model: NVIDIA RTX 3060 (leave blank if using CPU version)
     validations:
       required: true

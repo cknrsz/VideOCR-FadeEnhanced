@@ -1,0 +1,3 @@
+Installer/Linux/*.sh text eol=lf
+models/PP-OCRv6_manga/**/inference.* -text
+models/PP-OCRv6_manga/SHA256SUMS text eol=lf

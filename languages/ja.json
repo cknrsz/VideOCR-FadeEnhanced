@@ -3,7 +3,6 @@
     "tab_batch": "キュー",
     "tab_advanced": "詳細設定",
     "tab_about": "について",
-
     "lbl_source": "ソース:",
     "lbl_output_srt": "SRT出力:",
     "lbl_ocr_engine": "OCRエンジン:",
@@ -33,14 +32,13 @@
     "lbl_log": "ログ:",
     "video_file_types": "ビデオファイル",
     "all_file_types": "すべてのファイル",
-
     "lbl_ocr_settings": "OCR設定:",
     "lbl_time_start": "開始時間 (例: 0:00 または 1:23:45):",
     "tip_time_start": "処理を開始する開始時間を指定します。",
     "lbl_time_end": "終了時間 (例: 0:10 または 2:34:56):",
     "tip_time_end": "処理を停止する終了時間を指定します。",
     "lbl_conf_threshold": "信頼度閾値 (0-100):",
-    "tip_conf_threshold": "検出されたテキストの最小信頼度スコア (PaddleOCR のみ)。",
+    "tip_conf_threshold": "検出されたテキストの最小信頼度スコア (PaddleOCR のみ)。\nHayai は日本語の横書き専用です。Manga または Server 検出を選択してください。Paddle の信頼度と角度判定は適用されません。",
     "lbl_sim_threshold": "類似度閾値 (0-100):",
     "tip_sim_threshold": "コンテンツの類似性に基づいてテキスト行をマージする閾値。",
     "lbl_merge_gap": "最大マージギャップ (秒):",
@@ -87,10 +85,10 @@
     "chk_server_model": "サーバーモデルを使用",
     "tip_server_model": "より高いOCR機能を持つサーバーモデルを有効にします。\nこのモードはより良い結果を提供できますが、より多くの計算能力も必要です。\nこのモードを使用する際はGPUを強く推奨します。",
     "chk_save_ocr_images": "OCR画像を保存 (検出/OCR)",
-    "tip_save_ocr_images": "検出とOCRに使用された画像を、検出されたボックス/テキストを\n注釈付きでディスクに保存します。OCRステップの画像は\nPaddleOCRのみで保存され、Google Lensにはまだ対応していません。",
+    "tip_save_ocr_images": "PaddleOCR: 認識結果の注釈付き画像. Hayai: 行ごとの切り抜き画像と認識記録. Google Lens: 検出画像のみ.",
     "lbl_ocr_images_dir": "OCR画像出力ディレクトリ:",
     "tip_ocr_images_dir": "保存されたOCR画像が配置されるフォルダ。\n「OCR画像を保存」が有効でない限り無効になります。",
-    "lbl_videocr_settings": "VideOCR設定:",
+    "lbl_videocr_settings": "VideOCR-FadeEnhanced設定:",
     "lbl_ui_lang": "UI言語:",
     "tip_ui_lang": "アプリケーションの表示言語を変更します。",
     "lbl_gui_scaling": "GUI スケーリング:",
@@ -111,8 +109,7 @@
     "chk_prevent_sleep": "システムのスリープを防止",
     "tip_prevent_sleep": "チェックすると、処理中にコンピューターがスリープしないようにします。",
     "chk_check_updates": "起動時に更新をチェック",
-    "tip_check_updates": "アプリケーション起動時にVideOCRの新しいバージョンを自動的にチェックします。",
-    
+    "tip_check_updates": "アプリケーション起動時にVideOCR-FadeEnhancedの新しいバージョンを自動的にチェックします。",
     "btn_reset_to_defaults": "デフォルトに戻す",
     "btn_info": "情報",
     "menu_reset_default": "デフォルト値に戻す",
@@ -120,12 +117,10 @@
     "msg_reset_settings": "このセクションのすべての設定がデフォルト値に戻ります。\n続行しますか？",
     "reset_info": "デフォルトに戻す",
     "reset_message": "「デフォルトに戻す」は、このセクションのすべての設定をデフォルト値に戻します。\n\n上の個々の設定を右クリックすると、その設定だけをデフォルト値に戻すこともできます。",
-
     "menu_copy_command": "コマンドをコピー",
     "tip_copy_command": "右クリックすると、実行せずに相当するCLIコマンドをコピーできます。",
     "error_no_video_for_copy": "\nコマンドを作成するには、まず動画を選択してください。\n",
     "msg_command_copied": "コマンドをクリップボードにコピーしました。\n",
-
     "btn_browse": "ファイルを開く...",
     "btn_browse_folder": "フォルダを開く...",
     "btn_save_as": "名前を付けて保存...",
@@ -136,7 +131,6 @@
     "btn_add_all_to_queue": "すべてキューに追加",
     "btn_pause": "一時停止",
     "btn_resume": "再開",
-
     "lbl_queue_title": "キュー",
     "col_video_file": "ビデオファイル",
     "col_output_file": "出力ファイル",
@@ -147,34 +141,29 @@
     "btn_edit": "編集",
     "btn_remove": "削除",
     "btn_clear_queue": "キューをクリア",
-
     "tip_batch_up": "選択したジョブを上に移動",
     "tip_batch_down": "選択したジョブを下に移動",
     "tip_batch_reset": "キャンセルされたジョブをリセット",
     "tip_batch_edit": "編集のためにメインウィンドウに戻す",
     "tip_batch_remove": "選択したジョブをキューから削除",
     "tip_batch_clear": "現在のキューをクリア",
-
     "lbl_about_version": "バージョン: {version}",
     "lbl_get_newest": "最新バージョンはこちらから入手:",
     "lbl_bug_report": "バグを見つけたり提案がありますか？こちらでイシューを開いてください:",
-
     "update_title": "アップデート利用可能",
-    "update_available_1": "VideOCRの新しいバージョン ({}) が利用可能です！",
+    "update_available_1": "VideOCR-FadeEnhancedの新しいバージョン ({}) が利用可能です！",
     "update_available_2": "現在バージョン {} を使用しています。",
     "update_available_3": "以下のリンクをクリックしてダウンロードページにアクセス:",
     "update_title_uptodate": "最新",
-    "update_msg_uptodate": "VideOCRの最新バージョンを実行しています。",
+    "update_no_release": "現在、公開リリースはありません。",
+    "update_msg_uptodate": "VideOCR-FadeEnhancedの最新バージョンを実行しています。",
     "update_title_error": "エラー",
     "update_msg_error": "更新の確認に失敗しました。\nインターネット接続を確認してください。",
-
     "btn_yes": "はい",
     "btn_no": "いいえ",
-
     "save_as_title": "名前を付けて保存",
     "save_as_filter_name": "SubRip字幕",
     "save_as_all_files": "すべてのファイル",
-
     "status_starting": "字幕抽出を開始しています...\n",
     "status_success": "字幕ファイルの生成に成功しました！\n",
     "status_cancelling": "\nプロセスをキャンセルしています...\n",
@@ -186,12 +175,10 @@
     "batch_finished_count": "バッチ完了: {} ファイルを処理しました。",
     "status_queue_cancelled": "キューがキャンセルされました",
     "status_queue_finished": "キューが完了しました",
-    
     "lbl_step": "ステップ",
     "progress_step1_action": "ビデオを処理しています...",
     "progress_step2_action": "画像 {current} / {total} でテキスト検出を実行しています ({percent}%)",
     "progress_step3_action": "画像 {current} / {total} でOCRを実行しています ({percent}%)",
-
     "cli_info_pass": "{} 個の画像グリッドに結合された {} 個のフィルタリング済みフレームに対してテキスト検出のみのパスを実行しています...",
     "cli_filtered": "テキスト検出とタイトボックスSSIM分析により、{} 個の冗長なフレームをフィルタリングしました。",
     "cli_analyzing": "フレーム {} / {} を分析しています",
@@ -202,9 +189,7 @@
     "log_reached_end": "終了時間に達しました。停止します。",
     "cli_note_lens_no_rec_images": "注意: Google LensはまだOCR画像の保存に対応していません。検出画像のみ保存されます。",
     "unknown": "不明",
-
     "eta_step": "ETA ステップ",
-
     "fatal_error_header": "--- 致命的エラー ---",
     "fatal_error_reason_1": "お使いのシステムはハードウェア要件を満たしていません。",
     "fatal_error_reason_2": "理由:",
@@ -225,7 +210,6 @@
     "error_no_process_to_cancel": "\nキャンセルする実行中のプロセスがありません。\n",
     "title_error": "エラー",
     "error_video_not_found": "ビデオファイルが見つかりません：\n{}",
-
     "val_err_header": "検証エラー:\n",
     "val_err_start_time": "無効な開始時間形式。MM:SSまたはHH:MM:SSを使用してください。",
     "val_err_end_time": "無効な終了時間形式。MM:SSまたはHH:MM:SSを使用してください。",
@@ -238,7 +222,6 @@
     "err_crop_y_out": "{} Y ({}) はビデオ高さ ({}) の外側です。",
     "err_crop_w_out": "{} が範囲外です (X+W > 幅)。",
     "err_crop_h_out": "{} が範囲外です (Y+H > 高さ)。",
-
     "title_duplicate": "重複",
     "msg_duplicate_queue": "'{}' のジョブは既にキューにあります。\n\n出力パスを変更するか、キューからジョブを削除してください。",
     "msg_duplicate_queue_running": "'{}' のジョブは現在アクティブです (ステータス: {})。\n\n出力パスを変更するか、完了するまでお待ちください。",
@@ -246,7 +229,6 @@
     "popup_duplicate_msg": "この出力ファイルのジョブは既に存在します (ステータス: {})。\n\n現在の設定で更新/再開しますか？",
     "popup_cannot_edit_running": "現在 {} のジョブは編集できません。\n先にプロセスを停止またはキャンセルしてください。",
     "popup_cannot_remove_running": "実行中または一時停止中のジョブは削除できません。\n先にプロセスを停止またはキャンセルしてください。",
-
     "title_progress": "進行状況",
     "msg_scanning_init": "スキャンを初期化中...",
     "msg_scanning_progress": "ファイル {} / {} をスキャン中...",
@@ -255,7 +237,6 @@
     "title_batch_report": "バッチレポート",
     "msg_batch_report_summary": "{} 個のビデオを追加しました。\n\n{} 個のビデオをスキップしました:\n",
     "msg_and_others": "...他",
-
     "lbl_when_ready": "完了時:",
     "action_none": "何もしない",
     "action_sleep": "スリープ",
@@ -268,11 +249,30 @@
     "lbl_action_countdown": "システムは {} 秒後に '{}' を実行します。",
     "btn_proceed": "今すぐ続行",
     "log_action_cancelled": "完了後のアクションはユーザーによってキャンセルされました。",
-
     "status_pending": "保留中",
     "status_processing": "処理中",
     "status_completed": "完了",
     "status_cancelled_queue": "キャンセル済み",
     "status_error": "エラー",
-    "status_paused": "一時停止"
+    "status_paused": "一時停止",
+    "lbl_det_model": "テキスト検出モデル (DET):",
+    "tip_det_model": "PaddleOCRのテキスト検出モデルを選択します。\n標準: 高速な軽量モデル。\nサーバー: 高精度ですが低速。\nManga (PP-OCRv6_manga): 漫画・アニメ向け最適化モデル。",
+    "lbl_rec_model": "テキスト認識モデル (REC):",
+    "tip_rec_model": "PaddleOCRのテキスト認識モデルを選択します。\n標準: 高速な軽量モデル。\nサーバー: 高精度ですが低速。\nManga (PP-OCRv6_manga): 日本語・中国語の漫画・アニメ向け最適化モデル。\nHayai は日本語の横書き専用です。Manga または Server 検出を選択してください。Paddle の信頼度と角度判定は適用されません。",
+    "model_mode_standard": "標準 (Mobile/Small)",
+    "model_mode_server": "サーバー (高精度)",
+    "model_mode_manga": "Manga (PP-OCRv6_manga)",
+    "model_mode_hayai": "Hayai v2.7 (JA)",
+    "chk_save_ocr_logs": "OCR 診断ログを保存",
+    "tip_save_ocr_logs": "OCR 実行の診断ログを出力ディレクトリに保存します。\n自動保持により完了した直近 3 件の実行のみが保持され、古いログは自動削除されます。",
+    "lbl_log_level": "診断ログレベル:",
+    "tip_log_level": "基本: 画像を保存せず、実行メタデータ・字幕出力・JSONL 診断ログのみを保存します。\n拡張: 検出/認識画像やフレーム単位の診断データも保存するため、より多くのディスク容量を使用します。\nPaddleOCR: 認識結果の注釈付き画像. Hayai: 行ごとの切り抜き画像と認識記録. Google Lens: 検出画像のみ.\n自動保持により完了した直近 3 件の実行のみが保持されます。",
+    "log_level_basic": "基本",
+    "log_level_enhanced": "拡張",
+    "lbl_log_retention_note": "（完了した直近 3 件を保持）",
+    "tip_log_retention_note": "自動保持により、完了した直近 3 件の OCR 実行のみが保持され、古い実行は自動的に削除されます。",
+    "lbl_ocr_logs_dir": "OCR ログ出力ディレクトリ:",
+    "tip_ocr_logs_dir": "OCR 診断ログが保存されるルートフォルダです。\n完了した直近 3 件の実行のみが自動保持されます。「OCR 診断ログを保存」を有効にしない限り無効です。",
+    "btn_open_folder": "開く",
+    "error_log_dir_not_found": "ログディレクトリがまだ存在しません:\n{}"
 }

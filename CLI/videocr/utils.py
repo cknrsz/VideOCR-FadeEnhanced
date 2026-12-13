@@ -8,6 +8,8 @@ import subprocess
 import sys
 import tempfile
 import threading
+import unicodedata
+from pathlib import Path
 from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import IO, Any
@@ -194,9 +196,20 @@ def extract_non_chinese_segments(text: str) -> list[tuple[str, str]]:
     return segments
 
 
+def _support_dir() -> str:
+    directory = Path(sys.argv[0]).resolve().parent
+    if "__compiled__" not in globals() and not (directory / "PaddleOCR.PP-OCRv6.support.files").is_dir():
+        # A source checkout may reuse the installed GPU helpers without copying executables.
+        root = Path(__file__).resolve().parents[2]
+        installed = root / "Releases" / "VideOCR-GPU-v1.6.0-CUDA-12.9"
+        if (root / "CLI/videocr_cli.py").is_file() and installed.is_dir():
+            return str(installed)
+    return str(directory)
+
+
 def find_executable(program_name: str) -> str:
     """Finds an executable inside a directory starting with the program name."""
-    program_dir = os.path.dirname(os.path.abspath(sys.argv[0]))
+    program_dir = _support_dir()
     ext = ".exe" if sys.platform == "win32" else ".bin"
     executable_name = f"{program_name}{ext}"
 
@@ -209,30 +222,89 @@ def find_executable(program_name: str) -> str:
     raise FileNotFoundError(f"Could not find {executable_name} in any folder starting with '{program_name}'")
 
 
-def resolve_model_dirs(lang: str, use_server_model: bool) -> tuple[str, str, str]:
-    """Resolves the model directory for the specified language and mode."""
-    program_dir = os.path.dirname(os.path.abspath(sys.argv[0]))
+MODEL_BASE_NAME_MAP = {
+    "PP-OCRv6_manga_det": "PP-OCRv6_tiny_det",
+    "PP-OCRv6_manga_rec": "PP-OCRv6_small_rec",
+}
+VALID_MODEL_MODES = ("standard", "server", "manga")
+
+
+VALID_REC_MODES = (*VALID_MODEL_MODES, "hayai")
+
+
+def get_paddle_model_name(model_dir: str) -> str:
+    """Returns the PaddleX model name corresponding to a model directory."""
+    basename = os.path.basename(model_dir)
+    return MODEL_BASE_NAME_MAP.get(basename, basename)
+
+
+def _resolve_manga_model_dir(program_dir: str, kind: str, subdir: str) -> str:
+    """Resolves a Manga model directory from support files or the local models folder."""
+    support_dir = os.path.join(program_dir, "PaddleOCR.PP-OCRv6.support.files", kind, subdir)
+    if os.path.isdir(support_dir):
+        return support_dir
+
+    repo_models_dir = os.path.join(program_dir, "models", "PP-OCRv6_manga", kind, subdir)
+    if os.path.isdir(repo_models_dir):
+        return repo_models_dir
+
+    return support_dir
+
+
+def resolve_model_dirs(
+    lang: str,
+    use_server_model: bool = False,
+    det_model: str | None = None,
+    rec_model: str | None = None,
+) -> tuple[str, str, str]:
+    """Resolves the model directory for the specified language and DET/REC model modes."""
+    effective_det = det_model if det_model is not None else ("server" if use_server_model else "standard")
+    effective_rec = rec_model if rec_model is not None else ("server" if use_server_model else "standard")
+
+    if effective_det not in VALID_MODEL_MODES:
+        raise ValueError(f"Unsupported detection model mode '{effective_det}'.")
+    if effective_rec not in VALID_REC_MODES:
+        raise ValueError(f"Unsupported recognition model mode '{effective_rec}'.")
+
+    program_dir = _support_dir()
     base_path = os.path.join(program_dir, "PaddleOCR.PP-OCRv6.support.files")
 
     det_path = os.path.join(base_path, "det")
     rec_path = os.path.join(base_path, "rec")
     cls_path = os.path.join(base_path, "cls", "PP-LCNet_x1_0_textline_ori")
 
-    v6_mode = "medium" if use_server_model else "small"
-    legacy_mode = "server" if use_server_model else "mobile"
-
     is_v6_supported = lang in ("ch", "chinese_cht", "en", "japan") or (lang in PADDLEOCR_LANGS["latin"] and lang != "pi")
 
-    if is_v6_supported:
-        det_sub = f"PP-OCRv6_{v6_mode}_det"
-        rec_sub = f"PP-OCRv6_{v6_mode}_rec"
+    if effective_det == "manga":
+        resolved_det_dir = _resolve_manga_model_dir(program_dir, "det", "PP-OCRv6_manga_det")
     else:
-        if lang == "ka":
+        det_is_server = effective_det == "server"
+        if is_v6_supported:
+            det_sub = f"PP-OCRv6_{'medium' if det_is_server else 'small'}_det"
+        elif lang == "ka":
             det_sub = "PP-OCRv3_mobile_det"
         else:
-            det_sub = f"PP-OCRv5_{legacy_mode}_det"
+            det_sub = f"PP-OCRv5_{'server' if det_is_server else 'mobile'}_det"
+        resolved_det_dir = os.path.join(det_path, det_sub)
 
-        if lang in PADDLEOCR_LANGS["latin"]:
+    if effective_rec == "hayai":
+        if lang not in ("ja", "japan") or effective_det not in ("manga", "server"):
+            raise ValueError("Hayai requires Japanese (horizontal) with Manga or Server DET.")
+        if effective_det == "server":
+            resolved_det_dir = os.path.join(det_path, "PP-OCRv6_medium_det")
+        home = os.path.join(program_dir, "hayai")
+        if not os.path.isfile(os.path.join(home, "python", "python.exe")) and "__compiled__" not in globals():
+            source_home = str(Path(__file__).resolve().parents[2] / "hayai")
+            if os.path.isfile(os.path.join(source_home, "worker.py")):
+                home = source_home
+        resolved_rec_dir = os.environ.get("VIDEOCR_HAYAI_HOME", home)
+    elif effective_rec == "manga":
+        resolved_rec_dir = _resolve_manga_model_dir(program_dir, "rec", "PP-OCRv6_manga_rec")
+    else:
+        rec_is_server = effective_rec == "server"
+        if is_v6_supported:
+            rec_sub = f"PP-OCRv6_{'medium' if rec_is_server else 'small'}_rec"
+        elif lang in PADDLEOCR_LANGS["latin"]:
             rec_sub = "latin_PP-OCRv5_mobile_rec"
         elif lang in PADDLEOCR_LANGS["arabic"]:
             rec_sub = "arabic_PP-OCRv5_mobile_rec"
@@ -248,20 +320,21 @@ def resolve_model_dirs(lang: str, use_server_model: bool) -> tuple[str, str, str
             rec_sub = "ka_PP-OCRv3_mobile_rec"
         else:
             raise ValueError(f"No PaddleOCR recognition model available for language '{lang}'.")
+        resolved_rec_dir = os.path.join(rec_path, rec_sub)
 
     return (
-        os.path.join(det_path, det_sub),
-        os.path.join(rec_path, rec_sub),
+        resolved_det_dir,
+        resolved_rec_dir,
         cls_path
     )
 
 
-def resolve_font_path(lang: str) -> str:
+def resolve_font_path(lang: str, rec_model: str | None = None) -> str:
     """Resolves the font file for the specified language."""
-    program_dir = os.path.dirname(os.path.abspath(sys.argv[0]))
+    program_dir = _support_dir()
     font_dir = os.path.join(program_dir, "PaddleOCR.font.support.files")
 
-    is_v6_supported = lang in ("ch", "chinese_cht", "en", "japan") or (lang in PADDLEOCR_LANGS["latin"] and lang != "pi")
+    is_v6_supported = rec_model == "manga" or lang in ("ch", "chinese_cht", "en", "japan") or (lang in PADDLEOCR_LANGS["latin"] and lang != "pi")
 
     if is_v6_supported:
         font_name = "simfang.ttf"
@@ -284,7 +357,15 @@ def resolve_font_path(lang: str) -> str:
     else:
         raise ValueError(f"No font available for language '{lang}'.")
 
-    return os.path.join(font_dir, font_name)
+    bundled = os.path.join(font_dir, font_name)
+    if os.name == "nt" and not os.path.isfile(bundled):
+        # Use locally licensed Windows fonts for optional debug previews.
+        fonts = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts"
+        preferred = {"simfang.ttf": "msyh.ttc", "korean.ttf": "malgun.ttf"}
+        for name in (font_name, preferred.get(font_name, "Nirmala.ttf"), "segoeui.ttf"):
+            if (fonts / name).is_file():
+                return str(fonts / name)
+    return bundled
 
 
 def perform_hardware_check(paddleocr_path: str, use_gpu: bool) -> None:
@@ -369,6 +450,12 @@ def perform_hardware_check(paddleocr_path: str, use_gpu: bool) -> None:
 
     if use_gpu and 'GPU' in build_folder_name.upper():
         check_gpu()
+
+
+def is_cpu_only_paddleocr(paddleocr_path: str) -> bool:
+    """Return True when paddleocr_path points to a standalone CPU-only PaddleOCR build."""
+    build_folder_name = os.path.basename(os.path.dirname(paddleocr_path)).upper()
+    return "CPU" in build_folder_name and "GPU" not in build_folder_name
 
 
 def read_pipe(pipe: IO[str], output_list: list[str]) -> None:
@@ -661,7 +748,8 @@ def are_rect_lists_similar(rects1: list[list[float]], rects2: list[list[float]],
 
 
 def process_ssim_group(union_rects: list[list[float]], group_frames: list[tuple[int, list[list[float]], float, dict[str, Any]]],
-                       loaded_grids: dict[str, Frame], ssim_threshold: float) -> tuple[list[dict[str, Any]], int]:
+                       loaded_grids: dict[str, Frame], ssim_threshold: float, *,
+                       retain_mapping: bool = False, collect_details: bool = False) -> tuple[list[dict[str, Any]], int]:
     """Processes a group for SSIM, keeping the frame with the highest detection score per contiguous block."""
     local_surviving_items: list[dict[str, Any]] = []
     current_similar_batch: list[dict[str, Any]] = []
@@ -671,7 +759,15 @@ def process_ssim_group(union_rects: list[list[float]], group_frames: list[tuple[
         best = max(batch, key=lambda x: x["det_score"])
         m = best["m"]
         img = loaded_grids[m["grid_file"]].crop_rect(m["x"], m["y"], m["x"] + m["w"], m["y"] + m["h"])
-        return {"img": img, "frame_idx": batch[0]["frame_idx"], "det_score": best["det_score"]}
+        result = {"img": img, "frame_idx": batch[0]["frame_idx"], "det_score": best["det_score"]}
+        if retain_mapping:
+            result.update(source_idx=best["frame_idx"], member_indices=tuple(item["frame_idx"] for item in batch))
+        if collect_details:
+            result["member_ssim"] = [
+                {"frame_idx": item["frame_idx"], "det_score": item["det_score"], "ssim_min": item.get("ssim_min")}
+                for item in batch
+            ]
+        return result
 
     for i, (_, _, det_score, m) in enumerate(group_frames):
         grid_img = loaded_grids[m["grid_file"]]
@@ -683,7 +779,7 @@ def process_ssim_group(union_rects: list[list[float]], group_frames: list[tuple[
             cx2, cy2 = min(w, int(rect[2])), min(h, int(rect[3]))
             current_crops.append(grid_img.crop_rect(m["x"] + cx1, m["y"] + cy1, m["x"] + cx2, m["y"] + cy2))
 
-        item_dict = {
+        item_dict: dict[str, Any] = {
             "m": m,
             "frame_idx": m["frame_idx"],
             "det_score": det_score
@@ -695,14 +791,19 @@ def process_ssim_group(union_rects: list[list[float]], group_frames: list[tuple[
             continue
 
         all_lines_match = True
+        min_line_ssim: float | None = None
         for prev_c, curr_c in zip(prev_crops, current_crops):
             if prev_c.width == 0 or prev_c.height == 0 or curr_c.width == 0 or curr_c.height == 0:
                 all_lines_match = False
+                min_line_ssim = 0.0
                 break
             score = fast_ssim.ssim(prev_c.data, curr_c.data, curr_c.width, curr_c.height, channels=3, data_range=255)
+            min_line_ssim = score if min_line_ssim is None else min(min_line_ssim, score)
             if score <= ssim_threshold:
                 all_lines_match = False
                 break
+        if collect_details:
+            item_dict["ssim_min"] = min_line_ssim
 
         if all_lines_match:
             current_similar_batch.append(item_dict)
@@ -762,3 +863,101 @@ def levenshtein_ratio(s1: str, s2: str, score_cutoff: int = 0) -> int:
 
     distance = prev_row[len2]
     return round(((total_len - distance) / total_len) * 100)
+
+
+SHORT_PUNCT_MERGE_MAX_MS = 300.0
+_EXTRA_PUNCT_CHARS = frozenset({'⋯', '~'})
+
+
+def _is_ignorable_punct_or_space(ch: str) -> bool:
+    if ch in _EXTRA_PUNCT_CHARS:
+        return True
+    cat = unicodedata.category(ch)
+    return bool(cat) and cat[0] in ('P', 'Z', 'C')
+
+
+def punctuation_stripped_body(text: str) -> str:
+    """Return normalized body text with punctuation and whitespace stripped for matching only."""
+    if not text:
+        return ''
+    lines: list[str] = []
+    for raw_line in text.splitlines():
+        norm = unicodedata.normalize('NFKC', raw_line).casefold()
+        cleaned = ''.join(ch for ch in norm if not _is_ignorable_punct_or_space(ch))
+        if cleaned:
+            lines.append(cleaned)
+    body = '\n'.join(lines)
+    if not body or not any(ch.isalnum() for ch in body):
+        return ''
+    return body
+
+
+def describe_punctuation_diff(text_a: str, text_b: str) -> dict[str, Any]:
+    """Summarize punctuation/whitespace differences between two subtitle strings."""
+    norm_a = unicodedata.normalize('NFKC', text_a).strip()
+    norm_b = unicodedata.normalize('NFKC', text_b).strip()
+    punct_a = ''.join(ch for ch in norm_a if _is_ignorable_punct_or_space(ch) and not ch.isspace())
+    punct_b = ''.join(ch for ch in norm_b if _is_ignorable_punct_or_space(ch) and not ch.isspace())
+    return {
+        'norm_left': norm_a,
+        'norm_right': norm_b,
+        'punct_left': punct_a,
+        'punct_right': punct_b,
+        'punct_differs': punct_a != punct_b or norm_a.casefold() != norm_b.casefold(),
+    }
+
+
+def punctuation_rects_compatible(
+    rects_a: tuple[tuple[int, int, int, int], ...] | list[tuple[int, int, int, int]],
+    rects_b: tuple[tuple[int, int, int, int], ...] | list[tuple[int, int, int, int]],
+) -> tuple[bool, dict[str, Any]]:
+    """Check whether two line-box sequences belong to the same subtitle line allowing punctuation expansion."""
+    if not rects_a or not rects_b or len(rects_a) != len(rects_b):
+        return False, {
+            'reason': 'line_count_mismatch',
+            'left_lines': len(rects_a),
+            'right_lines': len(rects_b),
+        }
+
+    line_metrics: list[dict[str, float]] = []
+    for p, q in zip(rects_a, rects_b):
+        x1, y1, r1, b1 = p
+        x2, y2, r2, b2 = q
+        w1, h1 = max(1, r1 - x1), max(1, b1 - y1)
+        w2, h2 = max(1, r2 - x2), max(1, b2 - y2)
+        h = max(h1, h2)
+        v_center_diff = abs((y1 + b1) / 2.0 - (y2 + b2) / 2.0)
+        v_overlap = max(0, min(b1, b2) - max(y1, y2))
+        h_overlap = max(0, min(r1, r2) - max(x1, x2))
+        height_ratio = min(h1, h2) / h
+
+        min_edge_shift = min(abs(x1 - x2), abs(r1 - r2))
+        max_width_diff = abs(w1 - w2)
+        narrow, wide = (p, q) if w1 <= w2 else (q, p)
+        tol_x = max(8.0, 0.35 * h)
+        contained = (narrow[0] >= wide[0] - tol_x) and (narrow[2] <= wide[2] + tol_x)
+
+        metrics = {
+            'v_center_diff': round(v_center_diff, 2),
+            'v_overlap_ratio': round(v_overlap / max(1, min(h1, h2)), 3),
+            'h_overlap_ratio': round(h_overlap / max(1, min(w1, w2)), 3),
+            'height_ratio': round(height_ratio, 3),
+            'min_edge_shift': round(min_edge_shift, 2),
+            'width_diff': round(max_width_diff, 2),
+        }
+        line_metrics.append(metrics)
+
+        if v_center_diff > max(6.0, 0.55 * h):
+            return False, {'reason': 'vertical_center_mismatch', 'lines': line_metrics}
+        if v_overlap < 0.50 * min(h1, h2):
+            return False, {'reason': 'vertical_overlap_insufficient', 'lines': line_metrics}
+        if height_ratio < 0.60:
+            return False, {'reason': 'line_height_mismatch', 'lines': line_metrics}
+        if h_overlap < 0.60 * min(w1, w2):
+            return False, {'reason': 'horizontal_overlap_insufficient', 'lines': line_metrics}
+        if min_edge_shift > max(10.0, 0.45 * h) and not contained:
+            return False, {'reason': 'horizontal_edge_not_aligned', 'lines': line_metrics}
+        if max_width_diff > max(24.0, 3.5 * h):
+            return False, {'reason': 'horizontal_expansion_too_large', 'lines': line_metrics}
+
+    return True, {'reason': 'ok', 'lines': line_metrics}

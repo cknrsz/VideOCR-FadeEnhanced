@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="304" viewBox="0 0 960 304" role="img" aria-labelledby="title" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" text-anchor="middle">
+<title id="title">从「明天见」到「明年见」，留意中间的字</title>
+<rect x="0" y="0" width="960" height="304" rx="16" fill="#f3f7fa"/><rect x="24" y="18" width="56" height="36" rx="8" fill="#087568"/><text x="52" y="44" font-size="21" fill="#ffffff" font-weight="700" opacity="1">04</text><g text-anchor="start"><text x="96" y="45" font-size="26" fill="#162f49" font-weight="700" opacity="1">从「明天见」到「明年见」，留意中间的字</text></g>
+<text x="138" y="99" font-size="21" fill="#162f49" font-weight="500" opacity="1">上一句清晰</text><rect x="30" y="116" width="216" height="99" rx="8" fill="#152c44"/><text x="84" y="184" font-size="49" fill="#ffffff" font-weight="700" opacity="1">明</text>
+<text x="138" y="184" font-size="49" fill="#ffbd73" font-weight="700" opacity="1">天</text>
+<text x="192" y="184" font-size="49" fill="#ffffff" font-weight="700" opacity="1">见</text>
+<text x="366" y="99" font-size="21" fill="#162f49" font-weight="500" opacity="1">上一句变淡</text><rect x="258" y="116" width="216" height="99" rx="8" fill="#152c44"/><text x="312" y="184" font-size="49" fill="#ffffff" font-weight="700" opacity="0.44">明</text>
+<text x="366" y="184" font-size="49" fill="#ffbd73" font-weight="700" opacity="0.44">天</text>
+<text x="420" y="184" font-size="49" fill="#ffffff" font-weight="700" opacity="0.44">见</text>
+<text x="594" y="99" font-size="21" fill="#162f49" font-weight="500" opacity="1">下一句初现</text><rect x="486" y="116" width="216" height="99" rx="8" fill="#152c44"/><text x="540" y="184" font-size="49" fill="#ffffff" font-weight="700" opacity="0.38">明</text>
+<text x="594" y="184" font-size="49" fill="#66efda" font-weight="700" opacity="0.38">年</text>
+<text x="648" y="184" font-size="49" fill="#ffffff" font-weight="700" opacity="0.38">见</text>
+<text x="822" y="99" font-size="21" fill="#162f49" font-weight="500" opacity="1">下一句清晰</text><rect x="714" y="116" width="216" height="99" rx="8" fill="#152c44"/><text x="768" y="184" font-size="49" fill="#ffffff" font-weight="700" opacity="1">明</text>
+<text x="822" y="184" font-size="49" fill="#66efda" font-weight="700" opacity="1">年</text>
+<text x="876" y="184" font-size="49" fill="#ffffff" font-weight="700" opacity="1">见</text><path d="M30 232H468" stroke="#a84914" stroke-width="4" stroke-dasharray="none" fill="none"/><path d="M492 232H930" stroke="#087568" stroke-width="4" stroke-dasharray="none" fill="none"/><text x="249" y="272" font-size="23" fill="#a84914" font-weight="700" opacity="1">最后还能看到「天」</text><text x="711" y="272" font-size="23" fill="#087568" font-weight="700" opacity="1">已经能看到「年」</text>
+</svg>

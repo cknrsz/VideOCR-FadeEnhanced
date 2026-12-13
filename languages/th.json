@@ -3,7 +3,6 @@
     "tab_batch": "คิว",
     "tab_advanced": "การตั้งค่าขั้นสูง",
     "tab_about": "เกี่ยวกับ",
-
     "lbl_source": "แหล่งที่มา:",
     "lbl_output_srt": "ส่งออก SRT:",
     "lbl_ocr_engine": "เอนจิน OCR:",
@@ -33,14 +32,13 @@
     "lbl_log": "บันทึก:",
     "video_file_types": "ไฟล์วิดีโอ",
     "all_file_types": "ไฟล์ทั้งหมด",
-
     "lbl_ocr_settings": "การตั้งค่า OCR:",
     "lbl_time_start": "เวลาเริ่มต้น (เช่น 0:00 หรือ 1:23:45):",
     "tip_time_start": "ระบุเวลาเริ่มต้นเพื่อเริ่มการประมวลผล",
     "lbl_time_end": "เวลาสิ้นสุด (เช่น 0:10 หรือ 2:34:56):",
     "tip_time_end": "ระบุเวลาสิ้นสุดเพื่อหยุดการประมวลผล",
     "lbl_conf_threshold": "เกณฑ์ความเชื่อมั่น (0-100):",
-    "tip_conf_threshold": "คะแนนความเชื่อมั่นขั้นต่ำสำหรับข้อความที่ตรวจพบ (เฉพาะ PaddleOCR)",
+    "tip_conf_threshold": "คะแนนความเชื่อมั่นขั้นต่ำสำหรับข้อความที่ตรวจพบ (เฉพาะ PaddleOCR)\nHayai requires horizontal Japanese and Manga or Server DET. Paddle confidence and angle classification do not apply.",
     "lbl_sim_threshold": "เกณฑ์ความคล้ายคลึง (0-100):",
     "tip_sim_threshold": "เกณฑ์สำหรับการรวมบรรทัดข้อความตามความคล้ายคลึงของเนื้อหา",
     "lbl_merge_gap": "ช่วงการรวมสูงสุด (วินาที):",
@@ -87,10 +85,10 @@
     "chk_server_model": "ใช้โมเดลเซิร์ฟเวอร์",
     "tip_server_model": "เปิดใช้งานโมเดลเซิร์ฟเวอร์ที่มีความสามารถ OCR สูงกว่า\nโหมดนี้สามารถให้ผลลัพธ์ที่ดีกว่าแต่ต้องใช้พลังการคำนวณมากขึ้น\nแนะนำ GPU อย่างยิ่งเมื่อใช้โหมดนี้",
     "chk_save_ocr_images": "บันทึกภาพ OCR (การตรวจจับ/OCR)",
-    "tip_save_ocr_images": "บันทึกภาพที่ใช้ในการตรวจจับและ OCR ลงดิสก์\nพร้อมกำกับกรอบ/ข้อความที่ตรวจพบ ภาพจากขั้นตอน OCR\nจะถูกบันทึกเฉพาะสำหรับ PaddleOCR เท่านั้น ยังไม่รองรับสำหรับ Google Lens",
+    "tip_save_ocr_images": "PaddleOCR: ภาพพร้อมผลการรู้จำ. Hayai: ภาพตัดแต่ละบรรทัดและบันทึกผลการรู้จำ. Google Lens: เฉพาะภาพตรวจจับ.",
     "lbl_ocr_images_dir": "ไดเรกทอรีเอาต์พุตภาพ OCR:",
     "tip_ocr_images_dir": "โฟลเดอร์ที่ภาพ OCR ที่บันทึกจะถูกวางไว้\nปิดใช้งานเว้นแต่ \"บันทึกภาพ OCR\" จะเปิดใช้งาน",
-    "lbl_videocr_settings": "การตั้งค่า VideOCR:",
+    "lbl_videocr_settings": "การตั้งค่า VideOCR-FadeEnhanced:",
     "lbl_ui_lang": "ภาษาอินเทอร์เฟซ:",
     "tip_ui_lang": "เปลี่ยนภาษาที่แสดงของแอปพลิเคชัน",
     "lbl_gui_scaling": "ขนาดอินเทอร์เฟซ:",
@@ -111,8 +109,7 @@
     "chk_prevent_sleep": "ป้องกันระบบเข้าสู่โหมดสลีป",
     "tip_prevent_sleep": "เมื่อเลือก ระบบจะไม่อนุญาตให้คอมพิวเตอร์เข้าสู่โหมดสลีประหว่างการประมวลผล",
     "chk_check_updates": "ตรวจสอบการอัปเดตเมื่อเริ่มต้น",
-    "tip_check_updates": "ตรวจสอบเวอร์ชันใหม่ของ VideOCR โดยอัตโนมัติเมื่อแอปพลิเคชันเริ่มต้น",
-    
+    "tip_check_updates": "ตรวจสอบเวอร์ชันใหม่ของ VideOCR-FadeEnhanced โดยอัตโนมัติเมื่อแอปพลิเคชันเริ่มต้น",
     "btn_reset_to_defaults": "รีเซ็ตเป็นค่าเริ่มต้น",
     "btn_info": "ข้อมูล",
     "menu_reset_default": "รีเซ็ตเป็นค่าเริ่มต้น",
@@ -120,12 +117,10 @@
     "msg_reset_settings": "การดำเนินการนี้จะรีเซ็ตการตั้งค่าทั้งหมดในส่วนนี้กลับเป็นค่าเริ่มต้น\nคุณต้องการดำเนินการต่อหรือไม่?",
     "reset_info": "รีเซ็ตเป็นค่าเริ่มต้น",
     "reset_message": "\"รีเซ็ตเป็นค่าเริ่มต้น\" จะคืนค่าการตั้งค่าทุกรายการในส่วนนี้กลับเป็นค่าเริ่มต้น\n\nคุณยังสามารถคลิกขวาที่การตั้งค่ารายการใดรายการหนึ่งด้านบนเพื่อรีเซ็ตเฉพาะรายการนั้นกลับเป็นค่าเริ่มต้นได้เช่นกัน",
-
     "menu_copy_command": "คัดลอกคำสั่ง",
     "tip_copy_command": "คลิกขวาเพื่อคัดลอกคำสั่ง CLI ที่เทียบเท่าโดยไม่ต้องรันจริง",
     "error_no_video_for_copy": "\nกรุณาเลือกวิดีโอก่อนเพื่อสร้างคำสั่ง\n",
     "msg_command_copied": "คัดลอกคำสั่งไปยังคลิปบอร์ดแล้ว\n",
-
     "btn_browse": "เปิดไฟล์...",
     "btn_browse_folder": "เปิดโฟลเดอร์...",
     "btn_save_as": "บันทึกเป็น...",
@@ -136,7 +131,6 @@
     "btn_add_all_to_queue": "เพิ่มทั้งหมดลงในคิว",
     "btn_pause": "หยุดชั่วคราว",
     "btn_resume": "ทำต่อ",
-
     "lbl_queue_title": "คิว",
     "col_video_file": "ไฟล์วิดีโอ",
     "col_output_file": "ไฟล์เอาต์พุต",
@@ -147,34 +141,29 @@
     "btn_edit": "แก้ไข",
     "btn_remove": "ลบ",
     "btn_clear_queue": "ล้างคิว",
-
     "tip_batch_up": "ย้ายงานที่เลือกขึ้น",
     "tip_batch_down": "ย้ายงานที่เลือกลง",
     "tip_batch_reset": "รีเซ็ตงานที่ยกเลิก",
     "tip_batch_edit": "ส่งงานกลับไปที่หน้าต่างหลักเพื่อแก้ไข",
     "tip_batch_remove": "ลบงานที่เลือกออกจากคิว",
     "tip_batch_clear": "ล้างคิวปัจจุบัน",
-
     "lbl_about_version": "เวอร์ชัน: {version}",
     "lbl_get_newest": "รับเวอร์ชันใหม่ล่าสุดที่นี่:",
     "lbl_bug_report": "พบข้อผิดพลาดหรือมีข้อเสนอแนะ? เปิดปัญหาได้ที่:",
-
     "update_title": "มีการอัปเดต",
-    "update_available_1": "VideOCR เวอร์ชันใหม่ ({}) พร้อมใช้งานแล้ว!",
+    "update_available_1": "VideOCR-FadeEnhanced เวอร์ชันใหม่ ({}) พร้อมใช้งานแล้ว!",
     "update_available_2": "คุณกำลังใช้เวอร์ชัน {} อยู่",
     "update_available_3": "คลิกลิงก์ด้านล่างเพื่อไปที่หน้าดาวน์โหลด:",
     "update_title_uptodate": "ล่าสุดแล้ว",
-    "update_msg_uptodate": "คุณกำลังใช้ VideOCR เวอร์ชันล่าสุด",
+    "update_no_release": "ขณะนี้ยังไม่มีรุ่นที่เผยแพร่สู่สาธารณะ",
+    "update_msg_uptodate": "คุณกำลังใช้ VideOCR-FadeEnhanced เวอร์ชันล่าสุด",
     "update_title_error": "ข้อผิดพลาด",
     "update_msg_error": "ไม่สามารถตรวจสอบการอัปเดต\nโปรดตรวจสอบการเชื่อมต่ออินเทอร์เน็ต",
-
     "btn_yes": "ใช่",
     "btn_no": "ไม่",
-
     "save_as_title": "บันทึกเป็น",
     "save_as_filter_name": "คำบรรยาย SubRip",
     "save_as_all_files": "ไฟล์ทั้งหมด",
-
     "status_starting": "เริ่มการแยกคำบรรยาย...\n",
     "status_success": "สร้างไฟล์คำบรรยายสำเร็จ!\n",
     "status_cancelling": "\nกำลังยกเลิกกระบวนการ...\n",
@@ -186,12 +175,10 @@
     "batch_finished_count": "การทำงานแบบกลุ่มเสร็จสิ้น: ประมวลผลแล้ว {} ไฟล์",
     "status_queue_cancelled": "ยกเลิกคิวแล้ว",
     "status_queue_finished": "เสร็จสิ้นคิวแล้ว",
-    
     "lbl_step": "ขั้นตอน",
     "progress_step1_action": "กำลังประมวลผลวิดีโอ...",
     "progress_step2_action": "กำลังทำการตรวจจับข้อความบนภาพ {current} จาก {total} ({percent}%)",
     "progress_step3_action": "กำลังทำการ OCR บนภาพ {current} จาก {total} ({percent}%)",
-
     "cli_info_pass": "กำลังรันรอบการตรวจจับข้อความอย่างเดียวบน {} เฟรมที่กรองแล้วซึ่งต่อเข้าด้วยกันเป็น {} ตารางภาพ...",
     "cli_filtered": "กรองเฟรมซ้ำซ้อน {} เฟรมออกผ่านการตรวจจับข้อความและการวิเคราะห์ SSIM แบบกล่องแน่น",
     "cli_analyzing": "กำลังวิเคราะห์เฟรมที่ {} จาก {}",
@@ -202,9 +189,7 @@
     "log_reached_end": "ถึงเวลาที่กำหนดแล้ว กำลังหยุดทำงาน",
     "cli_note_lens_no_rec_images": "หมายเหตุ: Google Lens ยังไม่รองรับการบันทึกภาพ OCR จะบันทึกเฉพาะภาพการตรวจจับเท่านั้น",
     "unknown": "ไม่ทราบ",
-
     "eta_step": "ETA ขั้นตอน",
-
     "fatal_error_header": "--- ข้อผิดพลาดร้ายแรง ---",
     "fatal_error_reason_1": "ระบบของคุณไม่ตรงตามข้อกำหนดฮาร์ดแวร์",
     "fatal_error_reason_2": "เหตุผล:",
@@ -225,7 +210,6 @@
     "error_no_process_to_cancel": "\nไม่มีกระบวนการที่กำลังทำงานให้ยกเลิก\n",
     "title_error": "ข้อผิดพลาด",
     "error_video_not_found": "ไม่พบไฟล์วิดีโอ:\n{}",
-
     "val_err_header": "ข้อผิดพลาดการตรวจสอบ:\n",
     "val_err_start_time": "รูปแบบเวลาเริ่มต้นไม่ถูกต้อง ใช้ MM:SS หรือ HH:MM:SS",
     "val_err_end_time": "รูปแบบเวลาสิ้นสุดไม่ถูกต้อง ใช้ MM:SS หรือ HH:MM:SS",
@@ -238,7 +222,6 @@
     "err_crop_y_out": "{} Y ({}) อยู่นอกความสูงของวิดีโอ ({})",
     "err_crop_w_out": "{} ยื่นออกนอกขอบเขต (X+W > ความกว้าง)",
     "err_crop_h_out": "{} ยื่นออกนอกขอบเขต (Y+H > ความสูง)",
-
     "title_duplicate": "ซ้ำ",
     "msg_duplicate_queue": "งานสำหรับ '{}' อยู่ในคิวแล้ว\n\nโปรดเปลี่ยนเส้นทางเอาต์พุตหรือลบงานออกจากคิว",
     "msg_duplicate_queue_running": "งานสำหรับ '{}' กำลังทำงานอยู่ (สถานะ: {})\n\nโปรดเปลี่ยนเส้นทางเอาต์พุตหรือรอให้เสร็จสิ้น",
@@ -246,7 +229,6 @@
     "popup_duplicate_msg": "มีงานสำหรับไฟล์เอาต์พุตนี้อยู่แล้ว (สถานะ: {})\n\nคุณต้องการอัปเดต/เริ่มใหม่ด้วยการตั้งค่าปัจจุบันหรือไม่?",
     "popup_cannot_edit_running": "งานที่กำลัง {} ไม่สามารถแก้ไขได้\nโปรดหยุดหรือยกเลิกกระบวนการก่อน",
     "popup_cannot_remove_running": "ไม่สามารถลบงานที่กำลังทำงานหรือหยุดชั่วคราวได้\nโปรดหยุดหรือยกเลิกกระบวนการก่อน",
-
     "title_progress": "ความคืบหน้า",
     "msg_scanning_init": "กำลังเริ่มการสแกน...",
     "msg_scanning_progress": "กำลังสแกนไฟล์ {} จาก {}...",
@@ -255,7 +237,6 @@
     "title_batch_report": "รายงานกลุ่ม",
     "msg_batch_report_summary": "เพิ่ม {} วิดีโอ\n\nข้าม {} วิดีโอ:\n",
     "msg_and_others": "...และอื่นๆ",
-
     "lbl_when_ready": "เมื่อเสร็จสิ้น:",
     "action_none": "ไม่ทำอะไรเลย",
     "action_sleep": "โหมดสลีป",
@@ -268,11 +249,30 @@
     "lbl_action_countdown": "ระบบจะดำเนินการ '{}' ในอีก {} วินาที",
     "btn_proceed": "ดำเนินการทันที",
     "log_action_cancelled": "การดำเนินการหลังเสร็จสิ้นถูกยกเลิกโดยผู้ใช้",
-
     "status_pending": "รอดำเนินการ",
     "status_processing": "กำลังประมวลผล",
     "status_completed": "เสร็จสมบูรณ์",
     "status_cancelled_queue": "ยกเลิกแล้ว",
     "status_error": "ข้อผิดพลาด",
-    "status_paused": "หยุดชั่วคราว"
+    "status_paused": "หยุดชั่วคราว",
+    "lbl_det_model": "Text Detection Model (DET):",
+    "tip_det_model": "Select the PaddleOCR text detection model.\nStandard: fast mobile/small model.\nServer: higher accuracy, slower.\nManga (PP-OCRv6_manga): tuned for manga/anime text.",
+    "lbl_rec_model": "Text Recognition Model (REC):",
+    "tip_rec_model": "Select the PaddleOCR text recognition model.\nStandard: fast mobile/small model.\nServer: higher accuracy, slower.\nManga (PP-OCRv6_manga): tuned for Japanese/Chinese manga & anime.\nHayai requires horizontal Japanese and Manga or Server DET. Paddle confidence and angle classification do not apply.",
+    "model_mode_standard": "Standard (Mobile/Small)",
+    "model_mode_server": "Server (High Accuracy)",
+    "model_mode_manga": "Manga (PP-OCRv6_manga)",
+    "model_mode_hayai": "Hayai v2.7 (JA)",
+    "chk_save_ocr_logs": "บันทึกบันทึกการวินิจฉัย OCR",
+    "tip_save_ocr_logs": "บันทึกบันทึกการวินิจฉัยของการทำงาน OCR ลงในโฟลเดอร์ผลลัพธ์\nระบบจะเก็บอัตโนมัติเฉพาะ 3 งานล่าสุดที่เสร็จสมบูรณ์และลบงานที่เก่ากว่า",
+    "lbl_log_level": "ระดับบันทึกการวินิจฉัย:",
+    "tip_log_level": "พื้นฐาน: บันทึกเมตาดาตา คำบรรยาย และบันทึก JSONL โดยไม่บันทึกภาพ\nขั้นสูง: บันทึกภาพการตรวจจับ/รู้จำและข้อมูลรายเฟรมเพิ่มเติม ซึ่งใช้พื้นที่ดิสก์มากขึ้น\nPaddleOCR: ภาพพร้อมผลการรู้จำ. Hayai: ภาพตัดแต่ละบรรทัดและบันทึกผลการรู้จำ. Google Lens: เฉพาะภาพตรวจจับ.\nระบบเก็บอัตโนมัติเฉพาะ 3 งานล่าสุดที่เสร็จสมบูรณ์",
+    "log_level_basic": "พื้นฐาน",
+    "log_level_enhanced": "ขั้นสูง",
+    "lbl_log_retention_note": "(เก็บ 3 งานล่าสุดที่เสร็จสมบูรณ์)",
+    "tip_log_retention_note": "ระบบเก็บอัตโนมัติจะเก็บเฉพาะ 3 งาน OCR ล่าสุดที่เสร็จสมบูรณ์และลบงานเก่าออกโดยอัตโนมัติ",
+    "lbl_ocr_logs_dir": "โฟลเดอร์ผลลัพธ์บันทึก OCR:",
+    "tip_ocr_logs_dir": "โฟลเดอร์หลักสำหรับจัดเก็บบันทึกการวินิจฉัย OCR\nเก็บอัตโนมัติเฉพาะ 3 งานล่าสุดที่เสร็จสมบูรณ์ ปิดใช้งานอยู่เว้นแต่จะเปิด \"บันทึกบันทึกการวินิจฉัย OCR\"",
+    "btn_open_folder": "เปิด",
+    "error_log_dir_not_found": "ยังไม่มีโฟลเดอร์บันทึก:\n{}"
 }

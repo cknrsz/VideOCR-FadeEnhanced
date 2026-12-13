@@ -1,5 +1,5 @@
 name: 💡 Feature Request
-description: Suggest a new feature or improvement for VideOCR
+description: Suggest a new feature or improvement for VideOCR-FadeEnhanced
 title: "[Feature request] "
 labels: [enhancement]
 
@@ -7,7 +7,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for suggesting a feature for VideOCR!  
+        Thanks for suggesting a feature for VideOCR-FadeEnhanced!
         Please fill out the following information.
 
   - type: textarea

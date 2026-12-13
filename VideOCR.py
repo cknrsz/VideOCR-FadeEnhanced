@@ -11,9 +11,9 @@
 # Windows-specific metadata for the executable
 # nuitka-project-if: {OS} == "Windows":
 #     nuitka-project-set: APP_VERSION = __import__("_version").__version__
-#     nuitka-project: --file-description="VideOCR"
+#     nuitka-project: --file-description="VideOCR-FadeEnhanced"
 #     nuitka-project: --file-version={APP_VERSION}
-#     nuitka-project: --product-name="VideOCR-GUI"
+#     nuitka-project: --product-name="VideOCR-FadeEnhanced"
 #     nuitka-project: --product-version={APP_VERSION}
 #     nuitka-project: --copyright="timminator"
 #     nuitka-project: --windows-icon-from-ico=Installer/VideOCR.ico
@@ -37,7 +37,6 @@ import sys
 import threading
 import time
 import tkinter.font as tkFont
-import urllib.request
 import webbrowser
 from fractions import Fraction
 from typing import IO, Any, cast
@@ -48,10 +47,12 @@ import psutil  # type: ignore
 import PySimpleGUI as sg  # type: ignore
 from wakepy import keep
 
+from gui_services import APP_NAME, PROJECT_URL, check_release, diagnostic_dir, gpu_runtime_available, user_dir
+
 if sys.platform == "win32":
     import PyTaskbar
     from winotify import Notification, audio  # type: ignore
-    ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('VideOCR')
+    ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_NAME)
 else:
     from plyer import notification  # type: ignore
 
@@ -61,20 +62,7 @@ from _version import __version__
 # -- Save errors to log file ---
 def log_error(message: str, log_name: str = "error_log.txt") -> str:
     """Logs error messages to a platform-appropriate log file location."""
-    portable_flag = os.path.join(APP_DIR, 'portable_mode.txt')
-
-    if os.path.exists(portable_flag):
-        log_dir = APP_DIR
-    else:
-        if sys.platform == "win32":
-            log_dir = os.path.join(os.environ.get('LOCALAPPDATA') or os.path.join(str(pathlib.Path.home()), 'AppData', 'Local'), "VideOCR")
-        else:
-            xdg_state = os.environ.get("XDG_STATE_HOME")
-            if xdg_state:
-                log_dir = os.path.join(xdg_state, "VideOCR")
-            else:
-                log_dir = os.path.join(str(pathlib.Path.home()), ".local", "state", "VideOCR")
-
+    log_dir = user_dir(APP_DIR, state=True)
     os.makedirs(log_dir, exist_ok=True)
 
     log_path = os.path.join(log_dir, log_name)
@@ -125,12 +113,22 @@ def get_dpi_scaling() -> float:
             return 1.0
 
 
+def read_gui_config(config: configparser.ConfigParser, path: str) -> None:
+    """Accept UTF-8 and older INIs written with the Windows system code page."""
+    data = pathlib.Path(path).read_bytes()
+    try:
+        content = data.decode('utf-8-sig')
+    except UnicodeDecodeError:
+        content = data.decode('mbcs' if sys.platform == 'win32' else 'gb18030')
+    config.read_string(content, source=path)
+
+
 def get_gui_scaling_multiplier() -> float | None:
     """Reads the custom GUI scaling multiplier from the config file."""
     if os.path.exists(CONFIG_FILE):
         temp_config = configparser.ConfigParser()
         try:
-            temp_config.read(CONFIG_FILE)
+            read_gui_config(temp_config, CONFIG_FILE)
             if temp_config.has_option(CONFIG_SECTION, 'gui_scaling'):
                 val = temp_config.get(CONFIG_SECTION, 'gui_scaling')
                 if val != 'System Default':
@@ -157,7 +155,7 @@ def send_notification(title: str, message: str) -> None:
     if sys.platform == "win32":
         try:
             toast = Notification(
-                app_id="VideOCR",
+                app_id="VideOCR-FadeEnhanced",
                 title=title,
                 msg=message,
                 icon=os.path.join(APP_DIR, 'VideOCR.ico')
@@ -171,7 +169,7 @@ def send_notification(title: str, message: str) -> None:
             notification.notify(
                 title=title,
                 message=message,
-                app_name='VideOCR',
+                app_name=APP_NAME,
                 app_icon=os.path.join(APP_DIR, 'VideOCR.png')
             )
         except Exception as e:
@@ -194,22 +192,8 @@ def find_videocr_program() -> str | None:
 # --- Determine Config file location ---
 def get_config_file_path() -> str:
     """Determines the correct path for the config file depending on installation mode."""
-    portable_flag = os.path.join(APP_DIR, 'portable_mode.txt')
-
-    if os.path.exists(portable_flag):
-        config_dir = APP_DIR
-    else:
-        if sys.platform == "win32":
-            config_dir = os.path.join(os.environ.get('APPDATA') or os.path.join(str(pathlib.Path.home()), 'AppData', 'Roaming'), 'VideOCR')
-        else:
-            xdg_config = os.environ.get("XDG_CONFIG_HOME")
-            if xdg_config:
-                config_dir = os.path.join(xdg_config, "VideOCR")
-            else:
-                config_dir = os.path.join(str(pathlib.Path.home()), ".config", "VideOCR")
-
-        os.makedirs(config_dir, exist_ok=True)
-
+    config_dir = user_dir(APP_DIR)
+    config_dir.mkdir(parents=True, exist_ok=True)
     return os.path.join(config_dir, 'videocr_gui_config.ini')
 
 
@@ -220,21 +204,43 @@ LANGUAGES_DIR = os.path.join(APP_DIR, 'languages')
 VIDEOCR_PATH = find_videocr_program()
 DEFAULT_OUTPUT_SRT = ""
 DEFAULT_LANG = "en"
-DEFAULT_OCR_ENGINE = "PaddleOCR (Det. + Rec.)"
 DEFAULT_SUBTITLE_LANGUAGE = 'English'
 DEFAULT_SUBTITLE_POSITION = "center"
 DEFAULT_SUBTITLE_ALIGNMENT = "bottom-center"
 DEFAULT_CONF_THRESHOLD = 75
 DEFAULT_SIM_THRESHOLD = 80
-DEFAULT_MAX_MERGE_GAP = 0.1
-DEFAULT_MIN_SUBTITLE_DURATION = 0.2
+DEFAULT_MAX_MERGE_GAP = 0.2
+DEFAULT_MIN_SUBTITLE_DURATION = 0
 DEFAULT_SSIM_THRESHOLD = 94
-DEFAULT_OCR_IMAGE_MAX_WIDTH = 720
-DEFAULT_FRAMES_TO_SKIP = 1
+DEFAULT_BLOCK_SIZE = 8
+DEFAULT_MAE_THRESHOLD = 2.5
+FRAME_CHANGE_METHOD_LABELS = {'ssim': 'SSIM', 'block_mae': 'Block MAE'}
+FRAME_CHANGE_NUMERIC_SETTINGS = {
+    '--ssim_threshold': (int, 0, 100, str(DEFAULT_SSIM_THRESHOLD)),
+    '--block_size': (int, 1, None, str(DEFAULT_BLOCK_SIZE)),
+    '--mae_threshold': (float, 0, 255, str(DEFAULT_MAE_THRESHOLD)),
+}
+DEFAULT_OCR_IMAGE_MAX_WIDTH = 1500
+DEFAULT_FRAMES_TO_SKIP = 0
+DEFAULT_FRAME_CHANGE_METHOD = 'block_mae'
+DEFAULT_OCR_IMAGES_DIR = diagnostic_dir(APP_DIR)
+DEFAULT_OCR_LOGS_DIR = DEFAULT_OCR_IMAGES_DIR
+DEFAULT_LOG_LEVEL = 'enhanced'
+LOG_LEVEL_MODES = [
+    ('log_level_basic', 'basic'),
+    ('log_level_enhanced', 'enhanced'),
+]
+DEFAULT_LOG_LEVEL_LABELS = {
+    'log_level_basic': 'Basic',
+    'log_level_enhanced': 'Enhanced',
+}
 DEFAULT_TIME_START = "0:00"
 KEY_SEEK_STEP = 1
 CONFIG_FILE = get_config_file_path()
 CONFIG_SECTION = 'Settings'
+VIDEO_TIME_SECTION = 'VideoTimeRanges'
+DEFAULT_VIDEO_TIMES = {'--time_start': DEFAULT_TIME_START, '--time_end': ''}
+video_time_ranges: dict[str, dict[str, str]] = {}
 try:
     DEFAULT_DOCUMENTS_DIR = str(pathlib.Path.home() / "Documents")
 except Exception:
@@ -359,10 +365,30 @@ GOOGLE_LENS_LANGUAGES_LIST.sort(key=lambda x: x[0])
 lens_display_names = [lang[0] for lang in GOOGLE_LENS_LANGUAGES_LIST]
 lens_abbr_lookup = {name: abbr for name, abbr in GOOGLE_LENS_LANGUAGES_LIST}
 
-OCR_ENGINES = [
-    'PaddleOCR (Det. + Rec.)',
-    'PaddleOCR (Det.) + Google Lens (Rec.)'
+PADDLE_MODEL_MODES_LIST = [
+    ('model_mode_standard', 'standard'),
+    ('model_mode_server', 'server'),
+    ('model_mode_manga', 'manga'),
 ]
+ALL_PADDLE_MODES = PADDLE_MODEL_MODES_LIST
+LENS_LABEL = 'Google Lens (Online)'
+REC_MODEL_MODES = PADDLE_MODEL_MODES_LIST + [
+    ('model_mode_hayai', 'hayai'),
+    ('model_mode_lens', 'google_lens'),
+]
+ALL_MODEL_MODES = REC_MODEL_MODES
+if (pathlib.Path(APP_DIR) / 'PaddleOCR.PP-OCRv6.support.files').is_dir() or (
+        sys.platform == 'win32' and '__compiled__' in globals()):
+    from gui_services import installed_models
+    det, rec = installed_models(APP_DIR)
+    PADDLE_MODEL_MODES_LIST = [item for item in ALL_PADDLE_MODES if item[1] in det]
+    REC_MODEL_MODES = [item for item in ALL_MODEL_MODES if item[1] in rec]
+    if not PADDLE_MODEL_MODES_LIST or not REC_MODEL_MODES:
+        sg.popup_error("Missing OCR models. Run Setup again and select DET and REC models.")
+        sys.exit(1)
+DEFAULT_DET_MODEL = PADDLE_MODEL_MODES_LIST[0][1]
+DEFAULT_REC_MODEL = REC_MODEL_MODES[0][1]
+GPU_RUNTIME_AVAILABLE = gpu_runtime_available(APP_DIR)
 
 # Mapping from PaddleOCR internal codes to standard ISO 639 codes for deviating abbreviations
 PADDLE_TO_ISO_MAP = {
@@ -544,14 +570,12 @@ def update_gui_text(window: sg.Window, is_paused: bool = False) -> None:
         '-BTN-OPEN-FOLDER-': {'text': 'btn_browse_folder'},
         '-TAB-VIDEO-': {'text': 'tab_video'},
         '-LBL-SOURCE-': {'text': 'lbl_source'},
-        '-LBL-OUTPUT_SRT-': {'text': 'lbl_output_srt'},
-        '-LBL-OCR_ENGINE-': {'text': 'lbl_ocr_engine', 'tooltip': 'tip_ocr_engine'},
-        '-OCR_ENGINE_COMBO-': {'tooltip': 'tip_ocr_engine'},
+        '-LBL-SUBTITLE-OUTPUT-': {'text': 'lbl_subtitle_output'},
         '-LBL-SUB_LANG-': {'text': 'lbl_sub_lang'},
         '-LBL-SUB_POS-': {'text': 'lbl_sub_pos', 'tooltip': 'tip_sub_pos'},
         '-SUBTITLE_POS_COMBO-': {'tooltip': 'tip_sub_pos'},
         '-BTN-HELP-': {'text': 'btn_how_to_use'},
-        '-BTN-OCR-INFO-': {'text': 'btn_info'},
+
         '-LBL-SEEK-': {'text': 'lbl_seek'},
         '-LBL-CROP_BOX-': {'text': 'lbl_crop_box'},
         '-CROP_COORDS-': {'text': 'crop_not_set'},
@@ -592,8 +616,16 @@ def update_gui_text(window: sg.Window, is_paused: bool = False) -> None:
         '--max_merge_gap': {'tooltip': 'tip_merge_gap'},
         '-LBL-BRIGHTNESS-': {'text': 'lbl_brightness', 'tooltip': 'tip_brightness'},
         '--brightness_threshold': {'tooltip': 'tip_brightness'},
+        '-LBL-FRAME-CHANGE-METHOD-': {'text': 'lbl_frame_change_method'},
+        '-LBL-SUBTITLE-FORMAT-': {'text': 'lbl_subtitle_format'},
+        '--refine_subtitle_tracks': {'text': 'chk_refine_subtitle_tracks'},
+        '--restore_fade_animation': {'text': 'chk_restore_fade_animation', 'tooltip': 'tip_restore_fade_animation'},
         '-LBL-SSIM-': {'text': 'lbl_ssim', 'tooltip': 'tip_ssim'},
         '--ssim_threshold': {'tooltip': 'tip_ssim'},
+        '-LBL-BLOCK-SIZE-': {'text': 'lbl_block_size', 'tooltip': 'tip_block_size'},
+        '--block_size': {'tooltip': 'tip_block_size'},
+        '-LBL-MAE-THRESHOLD-': {'text': 'lbl_mae_threshold', 'tooltip': 'tip_mae_threshold'},
+        '--mae_threshold': {'tooltip': 'tip_mae_threshold'},
         '-LBL-OCR_WIDTH-': {'text': 'lbl_ocr_width', 'tooltip': 'tip_ocr_width'},
         '--ocr_image_max_width': {'tooltip': 'tip_ocr_width'},
         '--disable_stitching': {'text': 'chk_disable_stitching', 'tooltip': 'tip_disable_stitching'},
@@ -611,11 +643,18 @@ def update_gui_text(window: sg.Window, is_paused: bool = False) -> None:
         '--subtitle_alignment2': {'tooltip': 'tip_subtitle_alignment2'},
         '--use_angle_cls': {'text': 'chk_angle_cls', 'tooltip': 'tip_angle_cls'},
         '--post_processing': {'text': 'chk_post_processing', 'tooltip': 'tip_post_processing'},
-        '--use_server_model': {'text': 'chk_server_model', 'tooltip': 'tip_server_model'},
-        '--save_ocr_images': {'text': 'chk_save_ocr_images', 'tooltip': 'tip_save_ocr_images'},
-        '-LBL-OCR_IMAGES_DIR-': {'text': 'lbl_ocr_images_dir', 'tooltip': 'tip_ocr_images_dir'},
-        '--ocr_images_output_dir': {'tooltip': 'tip_ocr_images_dir'},
-        '-BTN-OCR_IMAGES_FOLDER_BROWSE-': {'text': 'btn_browse_folder', 'tooltip': 'tip_ocr_images_dir'},
+        '-LBL-DET_MODEL-': {'text': 'lbl_det_model', 'tooltip': 'tip_det_model'},
+        '--det_model': {'tooltip': 'tip_det_model'},
+        '-LBL-REC_MODEL-': {'text': 'lbl_rec_model', 'tooltip': 'tip_rec_model'},
+        '--rec_model': {'tooltip': 'tip_rec_model'},
+        '--save_ocr_logs': {'text': 'chk_save_ocr_logs', 'tooltip': 'tip_save_ocr_logs'},
+        '-LBL-LOG_LEVEL-': {'text': 'lbl_log_level', 'tooltip': 'tip_log_level'},
+        '--log_level': {'tooltip': 'tip_log_level'},
+        '-LBL-LOG_RETENTION_NOTE-': {'text': 'lbl_log_retention_note', 'tooltip': 'tip_log_retention_note'},
+        '-LBL-OCR_LOGS_DIR-': {'text': 'lbl_ocr_logs_dir', 'tooltip': 'tip_ocr_logs_dir'},
+        '--log_dir': {'tooltip': 'tip_ocr_logs_dir'},
+        '-BTN-OCR_LOGS_FOLDER_BROWSE-': {'text': 'btn_browse_folder', 'tooltip': 'tip_ocr_logs_dir'},
+        '-BTN-OPEN_OCR_LOGS_DIR-': {'text': 'btn_open_folder', 'tooltip': 'tip_ocr_logs_dir'},
         '-RESET_OCR_SETTINGS-': {'text': 'btn_reset_to_defaults'},
         '-RESET_OCR_SETTINGS_INFO-': {'text': 'btn_info'},
         '-LBL-VIDEOCR_SETTINGS-': {'text': 'lbl_videocr_settings'},
@@ -698,6 +737,14 @@ def update_gui_text(window: sg.Window, is_paused: bool = False) -> None:
 
     current_scale_idx = window['gui_scaling'].Widget.current()
     update_gui_scaling_combo(window, current_scale_idx)
+
+    current_det_idx = window['--det_model'].Widget.current()
+    current_rec_idx = window['--rec_model'].Widget.current()
+    update_model_mode_combos(window, current_det_idx, current_rec_idx)
+
+    if '--log_level' in window.AllKeysDict:
+        current_log_level_idx = window['--log_level'].Widget.current()
+        update_log_level_combo(window, current_log_level_idx)
 
     for reset_key in OCR_SETTINGS_RESET_KEYS + VIDEOCR_SETTINGS_RESET_KEYS:
         if reset_key in window.AllKeysDict:
@@ -862,7 +909,7 @@ def update_popup(parent_window: sg.Window, version_info: dict[str, str], current
     new_version = version_info['version']
 
     popup_layout = [
-        [sg.Text(LANG.get('update_available_1', 'A new version of VideOCR ({}) is available!').format(new_version))],
+        [sg.Text(LANG.get('update_available_1', 'A new version of VideOCR-FadeEnhanced ({}) is available!').format(new_version))],
         [sg.Text(LANG.get('update_available_2', 'You are currently using version {}.').format(current_version))],
         [sg.Text(LANG.get('update_available_3', 'Click the link below to visit the download page:'))],
         [sg.Text(url, font=("Arial", scale_font_size(11), 'underline'), enable_events=True, key='-UPDATE_LINK-')],
@@ -968,26 +1015,13 @@ def popup_post_action_countdown(parent_window: sg.Window, action_text: str, icon
 def check_for_updates(window: sg.Window, manual_check: bool = False) -> None:
     """Checks GitHub for a new release."""
     try:
-        headers = {'User-Agent': 'VideOCR-GUI'}
-        req = urllib.request.Request("https://api.github.com/repos/timminator/VideOCR/releases/latest", headers=headers)
-
-        with urllib.request.urlopen(req, timeout=5) as response:
-            if response.status == 200:
-                data = json.loads(response.read().decode())
-                latest_version_str = data['tag_name']
-
-                current_version_tuple = tuple(map(int, (PROGRAM_VERSION.split('.'))))
-                latest_version_tuple = tuple(map(int, (latest_version_str.lstrip('v').split('.'))))
-
-                if latest_version_tuple > current_version_tuple:
-                    release_url = data['html_url']
-                    window.write_event_value('-NEW_VERSION_FOUND-', {'version': latest_version_str, 'url': release_url})
-                elif manual_check:
-                    window.write_event_value('-NO_UPDATE_FOUND-', None)
-    except Exception as e:
-        log_error(f"Failed to check for updates: {e}")
-        if manual_check:
-            window.write_event_value('-UPDATE_CHECK_FAILED-', None)
+        event, payload = check_release(PROGRAM_VERSION)
+    except Exception as error:
+        with contextlib.suppress(OSError):
+            log_error(f"Failed to check for updates: {error}")
+        event, payload = '-UPDATE_CHECK_FAILED-', None
+    if manual_check or event == '-NEW_VERSION_FOUND-':
+        window.write_event_value(event, payload)
 
 
 def update_subtitle_pos_combo(window: sg.Window, selected_internal_pos: str | None = None) -> None:
@@ -1027,11 +1061,206 @@ def update_alignment_controls(window: sg.Window, values: dict[str, Any]) -> None
     window['--subtitle_alignment2'].update(disabled=not (is_checked and is_dual_zone))
 
 
-def update_ocr_images_controls(window: sg.Window, values: dict[str, Any]) -> None:
-    """Enables/disables the OCR images output directory controls based on the Save OCR Images checkbox."""
-    is_checked = values.get('--save_ocr_images', False)
-    window['--ocr_images_output_dir'].update(disabled=not is_checked, readonly=True)
-    window['-BTN-OCR_IMAGES_FOLDER_BROWSE-'].update(disabled=not is_checked)
+def get_log_level_index(level: str) -> int:
+    """Returns the combo index for a diagnostic log level ('basic' or 'enhanced')."""
+    default_idx = next((i for i, (_, v) in enumerate(LOG_LEVEL_MODES) if v == DEFAULT_LOG_LEVEL), 0)
+    return next((i for i, (_, v) in enumerate(LOG_LEVEL_MODES) if v == level), default_idx)
+
+
+def log_level_to_display(level: str, lang_dict: dict[str, str] | None = None) -> str:
+    """Converts an internal log level ('basic' or 'enhanced') to its localized display label."""
+    active_lang = lang_dict if lang_dict is not None else LANG
+    lang_key = next((k for k, v in LOG_LEVEL_MODES if v == level), None)
+    if lang_key is None:
+        lang_key = next(k for k, v in LOG_LEVEL_MODES if v == DEFAULT_LOG_LEVEL)
+    return active_lang.get(lang_key, DEFAULT_LOG_LEVEL_LABELS[lang_key])
+
+
+def log_level_from_display(display_value: Any, lang_dict: dict[str, str] | None = None) -> str:
+    """Converts a translated log level label (or raw level string) back to 'basic' or 'enhanced'."""
+    raw = str(display_value or '').strip()
+    lower = raw.lower()
+    if lower in {'basic', 'enhanced'}:
+        return lower
+    active_lang = lang_dict if lang_dict is not None else LANG
+    for lang_key, internal_val in LOG_LEVEL_MODES:
+        if raw == active_lang.get(lang_key) or raw == DEFAULT_LOG_LEVEL_LABELS[lang_key]:
+            return internal_val
+    return DEFAULT_LOG_LEVEL
+
+
+def update_log_level_combo(window: sg.Window, selected_index: int | None = None) -> None:
+    """Updates the Log Level combo box with translated values."""
+    translated_names = [
+        LANG.get(lang_key, DEFAULT_LOG_LEVEL_LABELS[lang_key])
+        for lang_key, _ in LOG_LEVEL_MODES
+    ]
+    idx = selected_index if selected_index is not None and 0 <= selected_index < len(translated_names) else get_log_level_index(DEFAULT_LOG_LEVEL)
+    window['--log_level'].update(value=translated_names[idx], values=translated_names)
+
+
+def open_directory_in_explorer(dir_path: str) -> bool:
+    """Opens an existing directory in the OS file manager."""
+    if not dir_path or not os.path.isdir(dir_path):
+        return False
+    try:
+        if sys.platform == "win32":
+            os.startfile(dir_path)
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", dir_path])
+        else:
+            subprocess.Popen(["xdg-open", dir_path])
+        return True
+    except Exception as e:
+        log_error(f"Failed to open log directory '{dir_path}': {e}")
+        return False
+
+
+def _parse_bool_setting(raw: Any, fallback: bool) -> bool:
+    if isinstance(raw, bool):
+        return raw
+    if raw is None:
+        return fallback
+    normalized = str(raw).strip().lower()
+    if normalized in {'1', 'yes', 'true', 'on'}:
+        return True
+    if normalized in {'0', 'no', 'false', 'off'}:
+        return False
+    return fallback
+
+
+def migrate_log_settings(raw_settings: configparser.ConfigParser | dict[str, Any], section: str = CONFIG_SECTION) -> dict[str, Any]:
+    """Loads diagnostic log settings from INI/dict, migrating legacy --save_ocr_images keys."""
+    def has_key(key: str) -> bool:
+        if isinstance(raw_settings, configparser.ConfigParser):
+            return raw_settings.has_option(section, key)
+        return key in raw_settings
+
+    def get_raw(key: str) -> Any:
+        if isinstance(raw_settings, configparser.ConfigParser):
+            return raw_settings.get(section, key, fallback=None)
+        return raw_settings.get(key)
+
+    if has_key('--save_ocr_logs'):
+        save_ocr_logs = _parse_bool_setting(get_raw('--save_ocr_logs'), True)
+    elif has_key('--save_ocr_images'):
+        # Preserve disabled state for users who explicitly turned off legacy OCR image saving.
+        save_ocr_logs = _parse_bool_setting(get_raw('--save_ocr_images'), True)
+    else:
+        save_ocr_logs = True
+
+    raw_level = str(get_raw('--log_level') or '').strip().lower()
+    log_level = raw_level if raw_level in {'basic', 'enhanced'} else DEFAULT_LOG_LEVEL
+
+    raw_log_dir = str(get_raw('--log_dir') or '').strip()
+    if raw_log_dir:
+        log_dir = raw_log_dir
+    else:
+        legacy_dir = str(get_raw('--ocr_images_output_dir') or '').strip()
+        log_dir = legacy_dir or DEFAULT_OCR_LOGS_DIR
+
+    return {
+        '--save_ocr_logs': save_ocr_logs,
+        '--log_level': log_level,
+        '--log_dir': log_dir,
+    }
+
+
+def apply_diagnostic_log_args(args: dict[str, Any], values: dict[str, Any], lang_dict: dict[str, str] | None = None) -> None:
+    """Populates CLI diagnostic log arguments (--log_level, --log_dir) without legacy image flags."""
+    args.pop('save_ocr_logs', None)
+    args.pop('save_ocr_images', None)
+    args.pop('ocr_images_output_dir', None)
+    args.pop('log_dir', None)
+
+    if not values.get('--save_ocr_logs', False):
+        args['log_level'] = 'off'
+        return
+
+    args['log_level'] = log_level_from_display(values.get('--log_level', ''), lang_dict)
+    log_dir_val = str(values.get('--log_dir', '') or '').strip()
+    if log_dir_val:
+        args['log_dir'] = log_dir_val
+
+
+def restore_log_args(args: dict[str, Any]) -> dict[str, Any]:
+    """Converts CLI/batch job args (new or legacy) back into GUI control state for log settings."""
+    if 'log_level' in args:
+        raw_level = str(args.get('log_level') or '').strip().lower()
+        if raw_level == 'off':
+            save_ocr_logs = False
+            log_level = DEFAULT_LOG_LEVEL
+        else:
+            save_ocr_logs = True
+            log_level = raw_level if raw_level in {'basic', 'enhanced'} else DEFAULT_LOG_LEVEL
+    else:
+        save_ocr_logs = _parse_bool_setting(args.get('save_ocr_images'), False)
+        log_level = DEFAULT_LOG_LEVEL
+
+    log_dir = str(args.get('log_dir') or args.get('ocr_images_output_dir') or '').strip()
+    return {
+        '--save_ocr_logs': save_ocr_logs,
+        '--log_level': log_level,
+        '--log_dir': log_dir,
+    }
+
+
+def update_ocr_logs_controls(window: sg.Window, values: dict[str, Any] | None) -> None:
+    """Enables/disables OCR diagnostic log controls based on the Save OCR Logs checkbox."""
+    is_checked = bool((values or {}).get('--save_ocr_logs', False))
+    window['--log_level'].update(disabled=not is_checked)
+    window['--log_dir'].update(disabled=not is_checked, readonly=True)
+    window['-BTN-OCR_LOGS_FOLDER_BROWSE-'].update(disabled=not is_checked)
+    if '-BTN-OPEN_OCR_LOGS_DIR-' in window.AllKeysDict:
+        window['-BTN-OPEN_OCR_LOGS_DIR-'].update(disabled=not is_checked)
+
+
+def get_model_mode_index(key: str, detection=False) -> int:
+    """Returns the index for a given PaddleOCR model mode key."""
+    return next((i for i, (_, v) in enumerate(PADDLE_MODEL_MODES_LIST if detection else REC_MODEL_MODES) if v == key), 0)
+
+
+def update_model_mode_combos(window: sg.Window, det_index: int | None = None, rec_index: int | None = None) -> None:
+    """Updates the DET and REC model combo boxes with translated values."""
+    default_labels = {
+        'model_mode_standard': 'Standard (Mobile/Small)',
+        'model_mode_server': 'Server (High Accuracy)',
+        'model_mode_manga': 'Manga (PP-OCRv6_manga)',
+        'model_mode_hayai': 'Hayai v2.7 (JA)',
+        'model_mode_lens': LENS_LABEL,
+    }
+    translated_names = [LANG.get(lang_key, default_labels[lang_key]) for lang_key, _ in PADDLE_MODEL_MODES_LIST]
+
+    idx_det = det_index if det_index is not None and 0 <= det_index < len(translated_names) else 0
+    window['--det_model'].update(value=translated_names[idx_det], values=translated_names)
+
+    translated_names = [LANG.get(k, default_labels[k]) for k, _ in REC_MODEL_MODES]
+    idx_rec = rec_index if rec_index is not None and 0 <= rec_index < len(translated_names) else 0
+    window['--rec_model'].update(value=translated_names[idx_rec], values=translated_names)
+
+
+def uses_google_lens(values: dict[str, Any]) -> bool:
+    return values.get('--rec_model') == LANG.get('model_mode_lens', LENS_LABEL)
+
+
+def update_model_mode_controls(window: sg.Window, values: dict[str, Any]) -> None:
+    rec_index = window['--rec_model'].Widget.current()
+    mode = REC_MODEL_MODES[max(0, rec_index)][1]
+    is_google_lens = mode == 'google_lens'
+    hayai = mode == 'hayai'
+    languages = lens_display_names if is_google_lens else paddle_display_names
+    if hayai:
+        languages = ['Japanese']
+        if window['--det_model'].Widget.current() == 0 and DEFAULT_DET_MODEL == 'standard':
+            update_model_mode_combos(window, 1, rec_index)
+            values['--det_model'] = window['--det_model'].get()
+    current_lang = window['-LANG_COMBO-'].get()
+    if current_lang not in languages:
+        current_lang = languages[0] if hayai else DEFAULT_SUBTITLE_LANGUAGE
+    window['-LANG_COMBO-'].update(values=languages, value=current_lang)
+    values['-LANG_COMBO-'] = current_lang
+    for key in ('--conf_threshold', '--use_angle_cls'):
+        window[key].update(disabled=hayai or is_google_lens)
 
 
 def update_post_action_combo(window: sg.Window, selected_index: int = 0) -> None:
@@ -1074,29 +1303,32 @@ def get_translated_status(internal_status: str) -> str:
 def get_default_settings() -> dict[str, Any]:
     """Returns a dictionary of default settings."""
     return {
-    '--language': 'en',
-    '-OCR_ENGINE_COMBO-': DEFAULT_OCR_ENGINE,
+    '--language': DEFAULT_LANG,
     '-LANG_COMBO-': DEFAULT_SUBTITLE_LANGUAGE,
     '-SUBTITLE_POS_COMBO-': DEFAULT_INTERNAL_SUBTITLE_POSITION,
     '-POST_ACTION-': 0,
-    '--time_start': DEFAULT_TIME_START,
-    '--time_end': '',
     '--conf_threshold': str(DEFAULT_CONF_THRESHOLD),
     '--sim_threshold': str(DEFAULT_SIM_THRESHOLD),
     '--max_merge_gap': str(DEFAULT_MAX_MERGE_GAP),
     '--brightness_threshold': '',
-    '--ssim_threshold': str(DEFAULT_SSIM_THRESHOLD),
+    'frame_change_method': DEFAULT_FRAME_CHANGE_METHOD,
+    '--subtitle_format': 'srt',
+    '--refine_subtitle_tracks': False,
+    '--restore_fade_animation': False,
+    **{key: spec[3] for key, spec in FRAME_CHANGE_NUMERIC_SETTINGS.items()},
     '--ocr_image_max_width': str(DEFAULT_OCR_IMAGE_MAX_WIDTH),
     '--disable_stitching': False,
     '--frames_to_skip': str(DEFAULT_FRAMES_TO_SKIP),
     '--use_fullframe': False,
-    '--use_gpu': True,
+    '--use_gpu': GPU_RUNTIME_AVAILABLE,
     '--use_angle_cls': False,
     '--post_processing': False,
     '--min_subtitle_duration': str(DEFAULT_MIN_SUBTITLE_DURATION),
-    '--use_server_model': False,
-    '--save_ocr_images': False,
-    '--ocr_images_output_dir': DEFAULT_DOCUMENTS_DIR,
+    '--det_model': DEFAULT_DET_MODEL,
+    '--rec_model': DEFAULT_REC_MODEL,
+    '--save_ocr_logs': False,
+    '--log_level': DEFAULT_LOG_LEVEL,
+    '--log_dir': DEFAULT_OCR_LOGS_DIR,
     '--use_dual_zone': False,
     'enable_subtitle_alignment': False,
     '--subtitle_alignment': DEFAULT_SUBTITLE_ALIGNMENT,
@@ -1116,12 +1348,15 @@ def get_default_settings() -> dict[str, Any]:
 
 # --- "Reset to Default" groupings ---
 OCR_SETTINGS_RESET_KEYS = [
+    '-LANG_COMBO-', '-SUBTITLE_POS_COMBO-',
     '--time_start', '--time_end', '--conf_threshold', '--sim_threshold', '--max_merge_gap',
-    '--brightness_threshold', '--ssim_threshold', '--ocr_image_max_width', '--disable_stitching',
+    '--brightness_threshold', 'frame_change_method', *FRAME_CHANGE_NUMERIC_SETTINGS,
+    '--subtitle_format', '--refine_subtitle_tracks', '--restore_fade_animation',
+    '--ocr_image_max_width', '--disable_stitching',
     '--frames_to_skip', '--min_subtitle_duration', '--use_gpu', '--use_fullframe', '--use_dual_zone',
     'enable_subtitle_alignment', '--subtitle_alignment', '--subtitle_alignment2', '--use_angle_cls',
-    '--post_processing', '--normalize_to_simplified_chinese', '--use_server_model',
-    '--save_ocr_images', '--ocr_images_output_dir',
+    '--post_processing', '--normalize_to_simplified_chinese', '--det_model', '--rec_model',
+    '--save_ocr_logs', '--log_level', '--log_dir',
 ]
 
 VIDEOCR_SETTINGS_RESET_KEYS = [
@@ -1182,7 +1417,7 @@ def apply_gui_scaling_change(window: sg.Window, selected_display_value: str) -> 
 
         current_values = window.read(timeout=0)[1]
         update_alignment_controls(window, current_values)
-        update_ocr_images_controls(window, current_values)
+        update_ocr_logs_controls(window, current_values)
         save_settings(window, current_values)
         return False
 
@@ -1207,11 +1442,89 @@ def apply_gui_scaling_change(window: sg.Window, selected_display_value: str) -> 
     return True
 
 
+def frame_change_method_from_label(label: str) -> str:
+    return next((method for method, name in FRAME_CHANGE_METHOD_LABELS.items() if name == label), 'ssim')
+
+
+def update_frame_change_controls(window: sg.Window) -> None:
+    use_block_mae = frame_change_method_from_label(window['frame_change_method'].get()) == 'block_mae'
+    window['-SSIM-SETTINGS-'].update(visible=not use_block_mae)
+    window['-MAE-SETTINGS-'].update(visible=use_block_mae)
+    window.refresh()
+    window['-TAB2_COL-'].contents_changed()
+
+
+def update_fade_controls(window: sg.Window) -> None:
+    enabled = window['--subtitle_format'].get() == 'ass' and window['--refine_subtitle_tracks'].get()
+    control = window['--restore_fade_animation']
+    if enabled:
+        control.update(disabled=False)
+    else:
+        control.update(value=False, disabled=True)
+
+
+def change_output_format(window: sg.Window, values: dict[str, Any]) -> None:
+    if values.get('--output'):
+        path = pathlib.Path(values['--output'])
+        suffix = '.' + values['--subtitle_format']
+        target = path.with_suffix(suffix)
+        counter = 1
+        while target != path and target.exists():
+            target = path.with_name(f'{path.stem}({counter}){suffix}')
+            counter += 1
+        window['--output'].update(str(target))
+
+
+def parse_frame_change_number(key: str, text: str) -> int | float:
+    cast_type, minimum, maximum, default = FRAME_CHANGE_NUMERIC_SETTINGS[key]
+    value = cast_type(text.strip() or default)
+    if not (minimum <= value and (maximum is None or value <= maximum)):
+        raise ValueError(f"Invalid value for {key}")
+    return value
+
+
+def get_video_times(path: str | None) -> dict[str, str]:
+    path_key = os.path.normcase(os.path.abspath(path)) if path else ''
+    return {**DEFAULT_VIDEO_TIMES, **video_time_ranges.get(path_key, {})}
+
+
+def update_video_time_fields(window: sg.Window, times: dict[str, str]) -> None:
+    for key, value in times.items():
+        window[key].update(value)
+
+
+def remember_video_times(path: str | None, times: dict[str, str]) -> None:
+    if path:
+        path_key = os.path.normcase(os.path.abspath(path))
+        saved_times = {**video_time_ranges.get(path_key, {}), **times}
+        custom_times = {key: value for key, value in saved_times.items() if value != DEFAULT_VIDEO_TIMES[key]}
+        if custom_times:
+            video_time_ranges[path_key] = custom_times
+        else:
+            video_time_ranges.pop(path_key, None)
+
+
+def load_video_times(config: configparser.ConfigParser) -> None:
+    try:
+        saved = json.loads(config.get(VIDEO_TIME_SECTION, 'ranges', fallback='{}'))
+        if not isinstance(saved, dict):
+            raise ValueError("Video time ranges must be a mapping.")
+    except (configparser.Error, ValueError) as e:
+        log_error(f"Error loading video time ranges: {e}")
+        return
+
+    for path, times in saved.items():
+        if isinstance(times, dict):
+            remember_video_times(path, {
+                key: times[key] for key in DEFAULT_VIDEO_TIMES if isinstance(times.get(key), str)
+            })
+
+
 def reset_settings_to_default(window: sg.Window, keys: list[str]) -> bool:
     """Resets the given setting keys to their default values and updates the GUI/config accordingly."""
     global pending_brightness_update, brightness_last_event_time
 
-    defaults = get_default_settings()
+    defaults = {**get_default_settings(), **DEFAULT_VIDEO_TIMES}
 
     if '--subtitle_alignment' in keys or '--subtitle_alignment2' in keys:
         current_idx1 = window['--subtitle_alignment'].Widget.current()
@@ -1220,12 +1533,25 @@ def reset_settings_to_default(window: sg.Window, keys: list[str]) -> bool:
         new_idx2 = get_alignment_index(defaults['--subtitle_alignment2']) if '--subtitle_alignment2' in keys else current_idx2
         update_alignment_combos(window, new_idx1, new_idx2)
 
+    if '--det_model' in keys or '--rec_model' in keys:
+        current_det_idx = window['--det_model'].Widget.current()
+        current_rec_idx = window['--rec_model'].Widget.current()
+        new_det_idx = get_model_mode_index(defaults['--det_model'], True) if '--det_model' in keys else current_det_idx
+        new_rec_idx = get_model_mode_index(defaults['--rec_model']) if '--rec_model' in keys else current_rec_idx
+        update_model_mode_combos(window, new_det_idx, new_rec_idx)
+
+    if '--log_level' in keys:
+        update_log_level_combo(window, get_log_level_index(defaults['--log_level']))
+
     pending_scaling_display: str | None = None
     pending_language_display: str | None = None
 
     for key in keys:
-        if key in ('--subtitle_alignment', '--subtitle_alignment2'):
+        if key in ('--subtitle_alignment', '--subtitle_alignment2', '--det_model', '--rec_model', '--log_level'):
             continue
+
+        elif key == '-SUBTITLE_POS_COMBO-':
+            update_subtitle_pos_combo(window, defaults[key])
 
         elif key == 'gui_scaling':
             internal_to_display_map = {internal_val: LANG.get(lang_key, internal_val) for lang_key, internal_val in GUI_SCALING_LIST}
@@ -1240,15 +1566,30 @@ def reset_settings_to_default(window: sg.Window, keys: list[str]) -> bool:
                 window['-UI_LANG_COMBO-'].update(value=display_lang)
                 pending_language_display = display_lang
 
+        elif key == 'frame_change_method':
+            window[key].update(value=FRAME_CHANGE_METHOD_LABELS[defaults[key]])
+
+        elif key == '--use_gpu' and key in window.AllKeysDict:
+            window[key].update(defaults[key], disabled=not GPU_RUNTIME_AVAILABLE)
+
         elif key in window.AllKeysDict:
             window[key].update(defaults[key])
 
     if pending_language_display is not None:
         apply_ui_language_change(window, pending_language_display)
 
+    update_fade_controls(window)
     current_values = window.read(timeout=0)[1]
+    if '--subtitle_format' in keys:
+        change_output_format(window, current_values)
+    reset_times = {key: DEFAULT_VIDEO_TIMES[key] for key in keys if key in DEFAULT_VIDEO_TIMES}
+    if reset_times:
+        remember_video_times(video_path, reset_times)
+    if 'frame_change_method' in keys:
+        update_frame_change_controls(window)
     update_alignment_controls(window, current_values)
-    update_ocr_images_controls(window, current_values)
+    update_ocr_logs_controls(window, current_values)
+    update_model_mode_controls(window, current_values)
     save_settings(window, current_values)
 
     if '--brightness_threshold' in keys:
@@ -1263,7 +1604,21 @@ def save_settings(window: sg.Window, values: dict[str, Any]) -> None:
     config = configparser.ConfigParser()
     config.add_section(CONFIG_SECTION)
 
-    settings_to_save = {key: values.get(key, get_default_settings().get(key)) for key in get_default_settings() if key != '--saved_crop_boxes'}
+    settings_to_save = {key: values.get(key, default) for key, default in get_default_settings().items() if key != '--saved_crop_boxes'}
+    if not GPU_RUNTIME_AVAILABLE:
+        settings_to_save['--use_gpu'] = False
+    settings_to_save['--restore_fade_animation'] = (
+        settings_to_save['--subtitle_format'] == 'ass' and settings_to_save['--refine_subtitle_tracks']
+        and settings_to_save['--restore_fade_animation']
+    )
+    settings_to_save['frame_change_method'] = frame_change_method_from_label(values.get('frame_change_method', 'SSIM'))
+    for key, spec in FRAME_CHANGE_NUMERIC_SETTINGS.items():
+        value = str(settings_to_save[key]).strip() or spec[3]
+        try:
+            parse_frame_change_number(key, value)
+        except ValueError:
+            value = spec[3]
+        settings_to_save[key] = value
 
     display_name_to_internal_map = {LANG.get(lang_key, lang_key): internal_val for lang_key, internal_val in SUBTITLE_POSITIONS_LIST}
     selected_display_name = values.get('-SUBTITLE_POS_COMBO-', "")
@@ -1287,6 +1642,22 @@ def save_settings(window: sg.Window, values: dict[str, Any]) -> None:
     selected_scale_display = values.get('gui_scaling', "")
     settings_to_save['gui_scaling'] = scale_display_to_internal_map.get(selected_scale_display, DEFAULT_GUI_SCALING)
 
+    model_default_labels = {
+        'model_mode_standard': 'Standard (Mobile/Small)',
+        'model_mode_server': 'Server (High Accuracy)',
+        'model_mode_manga': 'Manga (PP-OCRv6_manga)',
+        'model_mode_hayai': 'Hayai v2.7 (JA)',
+        'model_mode_lens': LENS_LABEL,
+    }
+    model_display_to_internal_map = {
+        LANG.get(lang_key, model_default_labels[lang_key]): internal_val
+        for lang_key, internal_val in ALL_MODEL_MODES
+    }
+    settings_to_save['--det_model'] = model_display_to_internal_map.get(values.get('--det_model', ""), DEFAULT_DET_MODEL)
+    settings_to_save['--rec_model'] = model_display_to_internal_map.get(values.get('--rec_model', ""), DEFAULT_REC_MODEL)
+    settings_to_save['--log_level'] = log_level_from_display(values.get('--log_level', ''))
+    settings_to_save['--log_dir'] = str(values.get('--log_dir') or DEFAULT_OCR_LOGS_DIR).strip() or DEFAULT_OCR_LOGS_DIR
+
     crop_boxes_to_save: list[dict[str, Any]] = []
     if original_frame_width == 0 and original_frame_height == 0:
         crop_boxes_to_save = getattr(window, 'saved_crop_boxes_from_config', [])
@@ -1308,8 +1679,11 @@ def save_settings(window: sg.Window, values: dict[str, Any]) -> None:
     # --- Write settings to the config object ---
     for key, value in settings_to_save.items():
         config.set(CONFIG_SECTION, key, str(value))
+    if video_time_ranges:
+        config.add_section(VIDEO_TIME_SECTION)
+        config.set(VIDEO_TIME_SECTION, 'ranges', json.dumps(video_time_ranges).replace('%', '%%'))
     try:
-        with open(CONFIG_FILE, 'w') as configfile:
+        with open(CONFIG_FILE, 'w', encoding='utf-8') as configfile:
             config.write(configfile)
     except Exception as e:
         log_error(f"Error saving settings to {CONFIG_FILE}: {e}")
@@ -1324,9 +1698,10 @@ def load_settings(window: sg.Window) -> None:
 
     if os.path.exists(CONFIG_FILE):
         try:
-            config.read(CONFIG_FILE)
+            read_gui_config(config, CONFIG_FILE)
+            load_video_times(config)
             if config.has_section(CONFIG_SECTION):
-                saved_lang_code = config.get(CONFIG_SECTION, '--language', fallback='en')
+                saved_lang_code = config.get(CONFIG_SECTION, '--language', fallback=DEFAULT_LANG)
                 load_language(saved_lang_code)
 
                 saved_internal_pos = config.get(CONFIG_SECTION, '-SUBTITLE_POS_COMBO-', fallback=DEFAULT_INTERNAL_SUBTITLE_POSITION)
@@ -1346,21 +1721,33 @@ def load_settings(window: sg.Window) -> None:
                 saved_scaling = config.get(CONFIG_SECTION, 'gui_scaling', fallback=DEFAULT_GUI_SCALING)
                 update_gui_scaling_combo(window, get_gui_scaling_index(saved_scaling))
 
-                saved_engine = config.get(CONFIG_SECTION, '-OCR_ENGINE_COMBO-', fallback=DEFAULT_OCR_ENGINE)
-                window['-OCR_ENGINE_COMBO-'].update(value=saved_engine)
-
-                active_lang_list = lens_display_names if "Google Lens" in saved_engine else paddle_display_names
+                # Older configurations stored Lens separately from the local REC model.
+                saved_lens = (
+                    'Google Lens' in config.get(CONFIG_SECTION, '-OCR_ENGINE_COMBO-', fallback='')
+                    or config.get(CONFIG_SECTION, '--rec_model', fallback='') == 'google_lens'
+                )
+                active_lang_list = lens_display_names if saved_lens else paddle_display_names
                 window['-LANG_COMBO-'].update(values=active_lang_list, value=DEFAULT_SUBTITLE_LANGUAGE)
+
+                saved_method = config.get(CONFIG_SECTION, 'frame_change_method', raw=True, fallback=DEFAULT_FRAME_CHANGE_METHOD)
+                window['frame_change_method'].update(value=FRAME_CHANGE_METHOD_LABELS.get(saved_method, 'SSIM'))
+                for key, spec in FRAME_CHANGE_NUMERIC_SETTINGS.items():
+                    try:
+                        value = config.get(CONFIG_SECTION, key, raw=True, fallback=spec[3]).strip() or spec[3]
+                        parse_frame_change_number(key, value)
+                    except (ValueError, configparser.Error):
+                        value = spec[3]
+                    window[key].update(value)
 
                 settings_to_load = [
                     ('-LANG_COMBO-', 'combo_lang'),
-                    ('--time_start', 'input'),
-                    ('--time_end', 'input'),
                     ('--conf_threshold', 'input'),
                     ('--sim_threshold', 'input'),
                     ('--max_merge_gap', 'input'),
                     ('--brightness_threshold', 'input'),
-                    ('--ssim_threshold', 'input'),
+                    ('--subtitle_format', 'subtitle_format'),
+                    ('--refine_subtitle_tracks', 'checkbox'),
+                    ('--restore_fade_animation', 'checkbox'),
                     ('--ocr_image_max_width', 'input'),
                     ('--disable_stitching', 'checkbox'),
                     ('--frames_to_skip', 'input'),
@@ -1369,7 +1756,6 @@ def load_settings(window: sg.Window) -> None:
                     ('--use_angle_cls', 'checkbox'),
                     ('--post_processing', 'checkbox'),
                     ('--min_subtitle_duration', 'input'),
-                    ('--use_server_model', 'checkbox'),
                     ('--use_dual_zone', 'checkbox'),
                     ('enable_subtitle_alignment', 'checkbox'),
                     ('--keyboard_seek_step', 'input'),
@@ -1380,8 +1766,6 @@ def load_settings(window: sg.Window) -> None:
                     ('--check_for_updates', 'checkbox'),
                     ('prevent_system_sleep', 'checkbox'),
                     ('--normalize_to_simplified_chinese', 'checkbox'),
-                    ('--save_ocr_images', 'checkbox'),
-                    ('--ocr_images_output_dir', 'input'),
                 ]
 
                 for key, elem_type in settings_to_load:
@@ -1390,6 +1774,10 @@ def load_settings(window: sg.Window) -> None:
                             value: Any = None
                             if elem_type == 'checkbox':
                                 value = config.getboolean(CONFIG_SECTION, key)
+                            elif elem_type == 'subtitle_format':
+                                value = config.get(CONFIG_SECTION, key).lower()
+                                if value not in ('srt', 'ass'):
+                                    value = 'srt'
                             elif elem_type == 'combo_lang':
                                 value_str = config.get(CONFIG_SECTION, key)
                                 if value_str in active_lang_list:
@@ -1405,6 +1793,25 @@ def load_settings(window: sg.Window) -> None:
                         except Exception as e:
                             log_error(f"Error loading setting '{key}' from {CONFIG_FILE}: {e}. Using default.")
 
+                saved_legacy_server = config.getboolean(CONFIG_SECTION, '--use_server_model', fallback=False)
+                legacy_fallback_mode = 'server' if saved_legacy_server else 'standard'
+                valid_model_modes = {mode for _, mode in PADDLE_MODEL_MODES_LIST}
+                saved_det_model = config.get(CONFIG_SECTION, '--det_model', fallback=legacy_fallback_mode).strip().lower()
+                saved_rec_model = 'google_lens' if saved_lens else config.get(CONFIG_SECTION, '--rec_model', fallback=legacy_fallback_mode).strip().lower()
+                if saved_det_model not in valid_model_modes:
+                    saved_det_model = legacy_fallback_mode
+                if saved_rec_model not in {mode for _, mode in REC_MODEL_MODES}:
+                    saved_rec_model = legacy_fallback_mode
+                update_model_mode_combos(window, get_model_mode_index(saved_det_model, True), get_model_mode_index(saved_rec_model))
+
+                migrated_logs = migrate_log_settings(config, CONFIG_SECTION)
+                if '--save_ocr_logs' in window.AllKeysDict:
+                    window['--save_ocr_logs'].update(migrated_logs['--save_ocr_logs'])
+                if '--log_dir' in window.AllKeysDict:
+                    window['--log_dir'].update(migrated_logs['--log_dir'])
+                if '--log_level' in window.AllKeysDict:
+                    update_log_level_combo(window, get_log_level_index(migrated_logs['--log_level']))
+
                 saved_boxes_str = config.get(CONFIG_SECTION, '--saved_crop_boxes', fallback='[]')
                 try:
                     window.saved_crop_boxes_from_config = ast.literal_eval(saved_boxes_str)
@@ -1413,8 +1820,12 @@ def load_settings(window: sg.Window) -> None:
                     log_error(f"Could not parse saved_crop_boxes: {saved_boxes_str}")
 
             current_gui_values = window.read(timeout=0)[1]
+            if not GPU_RUNTIME_AVAILABLE and '--use_gpu' in window.AllKeysDict:
+                window['--use_gpu'].update(False, disabled=True)
+                current_gui_values['--use_gpu'] = False
             update_alignment_controls(window, current_gui_values)
-            update_ocr_images_controls(window, current_gui_values)
+            update_ocr_logs_controls(window, current_gui_values)
+            update_model_mode_controls(window, current_gui_values)
             save_settings(window, current_gui_values)
 
         except configparser.Error as e:
@@ -1424,20 +1835,24 @@ def load_settings(window: sg.Window) -> None:
 
     else:
         # --- Config file doesn't exist, create it with default settings ---
-        load_language('en')
-        window['-UI_LANG_COMBO-'].update(value='English')
+        load_language(DEFAULT_LANG)
+        window['-UI_LANG_COMBO-'].update(value=LANGUAGE_CODE_TO_NATIVE_NAME[DEFAULT_LANG])
 
         update_subtitle_pos_combo(window)
         update_post_action_combo(window)
         update_alignment_combos(window)
         update_gui_scaling_combo(window)
+        update_model_mode_combos(window, get_model_mode_index(DEFAULT_DET_MODEL, True), get_model_mode_index(DEFAULT_REC_MODEL))
+        update_log_level_combo(window, get_log_level_index(DEFAULT_LOG_LEVEL))
+        update_ocr_logs_controls(window, get_default_settings())
+        update_model_mode_controls(window, {})
 
         default_settings = get_default_settings()
         config.add_section(CONFIG_SECTION)
         for key, value in default_settings.items():
             config.set(CONFIG_SECTION, key, str(value))
         try:
-            with open(CONFIG_FILE, 'w') as configfile:
+            with open(CONFIG_FILE, 'w', encoding='utf-8') as configfile:
                 config.write(configfile)
         except Exception as e:
             log_error(f"Error creating default config file {CONFIG_FILE}: {e}")
@@ -1459,19 +1874,18 @@ def generate_output_path(video_path: str, values: dict[str, Any], default_dir: s
             output_dir = pathlib.Path(output_dir_str)
 
     selected_lang_name = values.get('-LANG_COMBO-', DEFAULT_SUBTITLE_LANGUAGE)
-    selected_engine_display = values.get('-OCR_ENGINE_COMBO-', "")
-
-    if "Google Lens" in selected_engine_display:
+    if uses_google_lens(values):
         iso_code = lens_abbr_lookup.get(selected_lang_name, 'en')
     else:
         paddle_code = paddle_abbr_lookup.get(selected_lang_name, 'en')
         iso_code = PADDLE_TO_ISO_MAP.get(paddle_code, paddle_code)
 
-    base_output_path = output_dir / f"{video_filename_stem}.{iso_code}.srt"
+    extension = values.get('--subtitle_format', 'srt')
+    base_output_path = output_dir / f"{video_filename_stem}.{iso_code}.{extension}"
     output_path = base_output_path
     counter = 1
     while output_path.exists():
-        output_path = output_dir / f"{video_filename_stem}({counter}).{iso_code}.srt"
+        output_path = output_dir / f"{video_filename_stem}({counter}).{iso_code}.{extension}"
         counter += 1
 
     return output_path
@@ -1876,16 +2290,23 @@ def get_processing_args(values: dict[str, Any], window: sg.Window) -> tuple[dict
     if use_dual_zone and len(window.crop_boxes) != 2:
         errors.append(LANG.get('val_err_dual_zone', "Dual Zone OCR is enabled, but 2 crop boxes have not been selected."))
 
+    frame_change_method = frame_change_method_from_label(values.get('frame_change_method', 'SSIM'))
+    frame_change_params = {'--ssim_threshold': "SSIM Threshold"}
+    if frame_change_method == 'block_mae':
+        frame_change_params = {'--block_size': "Block Size", '--mae_threshold': "MAE Threshold"}
+
     numeric_params = {
         '--conf_threshold': (int, 0, 100, "Confidence Threshold"),
         '--sim_threshold': (int, 0, 100, "Similarity Threshold"),
         '--brightness_threshold': (int, 0, 255, "Brightness Threshold"),
-        '--ssim_threshold': (int, 0, 100, "SSIM Threshold"),
         '--ocr_image_max_width': (int, 0, None, "Max OCR Image Width"),
         '--frames_to_skip': (int, 0, None, "Frames to Skip"),
         '--max_merge_gap': (float, 0.0, None, "Max Merge Gap"),
         '--min_subtitle_duration': (float, 0.0, None, "Minimum Subtitle Duration"),
     }
+    for key, name in frame_change_params.items():
+        cast_type, minimum, maximum, _ = FRAME_CHANGE_NUMERIC_SETTINGS[key]
+        numeric_params[key] = (cast_type, minimum, maximum, name)
 
     for key, (cast_type, min_val, max_val, name) in numeric_params.items():
         value_str = values.get(key, '').strip()
@@ -1906,9 +2327,12 @@ def get_processing_args(values: dict[str, Any], window: sg.Window) -> tuple[dict
         error_format = LANG.get('val_err_numeric', "Invalid value for {}. Must be {} {} {}.")
 
         try:
-            value = cast_type(value_str)
-            if (min_val is not None and value < min_val) or (max_val is not None and value > max_val):
-                raise ValueError
+            if key in frame_change_params:
+                parse_frame_change_number(key, value_str)
+            else:
+                value = cast_type(value_str)
+                if (min_val is not None and value < min_val) or (max_val is not None and value > max_val):
+                    raise ValueError
         except ValueError:
             errors.append(error_format.format(name, article, type_name, range_str))
 
@@ -1917,9 +2341,9 @@ def get_processing_args(values: dict[str, Any], window: sg.Window) -> tuple[dict
 
     args: dict[str, Any] = {}
     args['video_path'] = video_path
+    args['frame_change_method'] = frame_change_method
 
-    selected_engine_display = values.get('-OCR_ENGINE_COMBO-', "")
-    if "Google Lens" in selected_engine_display:
+    if uses_google_lens(values):
         args['ocr_engine'] = 'google_lens'
         lang_abbr = lens_abbr_lookup.get(values.get('-LANG_COMBO-', DEFAULT_SUBTITLE_LANGUAGE))
     else:
@@ -1936,7 +2360,9 @@ def get_processing_args(values: dict[str, Any], window: sg.Window) -> tuple[dict
         args['subtitle_position'] = pos_value
 
     for key in values:
-        if key.startswith('--') and key not in ['--keyboard_seek_step', '--default_output_dir', '--save_in_video_dir', '--send_notification', '--save_crop_box', '--check_for_updates', '--language', '--use_dual_zone', '--subtitle_alignment', '--subtitle_alignment2']:
+        if key in FRAME_CHANGE_NUMERIC_SETTINGS and key not in frame_change_params:
+            continue
+        if key.startswith('--') and key not in ['--keyboard_seek_step', '--default_output_dir', '--save_in_video_dir', '--send_notification', '--save_crop_box', '--check_for_updates', '--language', '--use_dual_zone', '--subtitle_alignment', '--subtitle_alignment2', '--det_model', '--rec_model', '--save_ocr_logs', '--log_level', '--log_dir', '--save_ocr_images', '--ocr_images_output_dir']:
             stripped_key = key.lstrip('-')
             value = values.get(key)
             if isinstance(value, bool):
@@ -1945,6 +2371,23 @@ def get_processing_args(values: dict[str, Any], window: sg.Window) -> tuple[dict
                 args[stripped_key] = str(value).strip()
 
     # Conditionally add subtitle alignment args if the feature is enabled
+    model_default_labels = {
+        'model_mode_standard': 'Standard (Mobile/Small)',
+        'model_mode_server': 'Server (High Accuracy)',
+        'model_mode_manga': 'Manga (PP-OCRv6_manga)',
+        'model_mode_hayai': 'Hayai v2.7 (JA)',
+        'model_mode_lens': LENS_LABEL,
+    }
+    model_display_to_internal_map = {
+        LANG.get(lang_key, model_default_labels[lang_key]): internal_val
+        for lang_key, internal_val in ALL_MODEL_MODES
+    }
+    args['det_model'] = model_display_to_internal_map.get(values.get('--det_model', ""), DEFAULT_DET_MODEL)
+    if args['ocr_engine'] == 'paddleocr':
+        args['rec_model'] = model_display_to_internal_map.get(values.get('--rec_model', ""), DEFAULT_REC_MODEL)
+        if args['rec_model'] == 'hayai':
+            args['use_angle_cls'] = False
+
     if values.get('enable_subtitle_alignment'):
         align_display_to_internal_map = {LANG.get(lang_key, internal_val): internal_val for lang_key, internal_val in SUBTITLE_ALIGNMENT_LIST}
 
@@ -1954,6 +2397,10 @@ def get_processing_args(values: dict[str, Any], window: sg.Window) -> tuple[dict
         if use_dual_zone:
             align2_display = values.get('--subtitle_alignment2', "")
             args['subtitle_alignment2'] = align_display_to_internal_map.get(align2_display, DEFAULT_SUBTITLE_ALIGNMENT)
+
+    if not GPU_RUNTIME_AVAILABLE:
+        args['use_gpu'] = False
+    apply_diagnostic_log_args(args, values, LANG)
 
     # Handle send_notification specifically to store it as a boolean and not a string
     args['send_notification'] = values.get('--send_notification', True)
@@ -1980,6 +2427,12 @@ def get_processing_args(values: dict[str, Any], window: sg.Window) -> tuple[dict
     if not out_path and video_path:
         out_path = generate_output_path(video_path, values)
     args['output'] = str(out_path)
+    if not (args.get('refine_subtitle_tracks') and args.get('subtitle_format') == 'ass'):
+        args.pop('restore_fade_animation', None)
+    if not args.get('refine_subtitle_tracks'):
+        args.pop('refine_subtitle_tracks', None)
+    if args.get('subtitle_format') == 'srt' and not str(out_path).lower().endswith('.ass'):
+        args.pop('subtitle_format')
 
     return args, None
 
@@ -2545,10 +2998,12 @@ tab1_content = [
         sg.Column([
             [sg.Text("Source:", size=(17, 1), key='-LBL-SOURCE-'),
             sg.Combo([], key="-VIDEO-LIST-", size=(38, 1), enable_events=True, readonly=True, disabled=True, expand_x=True), VerticalStrut()],
-            [sg.Text("Output SRT:", size=(17, 1), key='-LBL-OUTPUT_SRT-'),
+            [sg.Text("Output Subtitle:", size=(17, 1), key='-LBL-SUBTITLE-OUTPUT-'),
             sg.Input(key="--output", disabled_readonly_background_color=sg.theme_input_background_color(), readonly=True, disabled=True, size=(40, 1)), VerticalStrut()],
-            [sg.Text("OCR Engine:", size=(17, 1), key='-LBL-OCR_ENGINE-'),
-            sg.Combo(OCR_ENGINES, default_value=DEFAULT_OCR_ENGINE, key="-OCR_ENGINE_COMBO-", size=(38, 1), readonly=True, enable_events=True, expand_x=True), VerticalStrut()],
+            [sg.Text("Text Detection Model (DET):", key='-LBL-DET_MODEL-'),
+            sg.Combo([], key="--det_model", size=(28, 1), expand_x=True, readonly=True, enable_events=True, right_click_menu=make_reset_menu("--det_model")), VerticalStrut()],
+            [sg.Text("Text Recognition Model (REC):", key='-LBL-REC_MODEL-'),
+            sg.Combo([], key="--rec_model", size=(28, 1), expand_x=True, readonly=True, enable_events=True, right_click_menu=make_reset_menu("--rec_model")), VerticalStrut()],
             [sg.Text("Subtitle Language:", size=(17, 1), key='-LBL-SUB_LANG-'),
             sg.Combo(paddle_display_names, default_value=DEFAULT_SUBTITLE_LANGUAGE, key="-LANG_COMBO-", size=(38, 1), readonly=True, enable_events=True, expand_x=True), VerticalStrut()],
             [sg.Text("Subtitle Position:", size=(17, 1), key='-LBL-SUB_POS-'),
@@ -2557,7 +3012,8 @@ tab1_content = [
         sg.Column([
             [sg.Button("Open File...", key="-BTN-OPEN-FILE-"), sg.Button("Open Folder...", key="-BTN-OPEN-FOLDER-")],
             [sg.Button('Save As...', key="-SAVE_AS_BTN-", disabled=True)],
-            [sg.Button("Info", key="-BTN-OCR-INFO-")],
+            [VerticalStrut()],
+            [VerticalStrut()],
             [VerticalStrut()],
             [sg.Push(), sg.Button("How to Use", key="-BTN-HELP-")],
         ], pad=(0, None), expand_x=True)
@@ -2630,8 +3086,29 @@ tab2_content = [
      sg.Input(DEFAULT_MAX_MERGE_GAP, key="--max_merge_gap", size=(10, 1), enable_events=True, right_click_menu=make_reset_menu("--max_merge_gap"))],
     [sg.Text("Brightness Threshold (0-255):", size=(38, 1), key='-LBL-BRIGHTNESS-'),
      sg.Input("", key="--brightness_threshold", size=(10, 1), enable_events=True, right_click_menu=make_reset_menu("--brightness_threshold"))],
-    [sg.Text("SSIM Threshold (0-100):", size=(38, 1), key='-LBL-SSIM-'),
-     sg.Input(DEFAULT_SSIM_THRESHOLD, key="--ssim_threshold", size=(10, 1), enable_events=True, right_click_menu=make_reset_menu("--ssim_threshold"))],
+    [sg.Text("Frame Change Detection:", size=(38, 1), key='-LBL-FRAME-CHANGE-METHOD-'),
+     sg.Combo(list(FRAME_CHANGE_METHOD_LABELS.values()), default_value=FRAME_CHANGE_METHOD_LABELS[DEFAULT_FRAME_CHANGE_METHOD], key='frame_change_method',
+              size=(15, 1), readonly=True, enable_events=True, right_click_menu=make_reset_menu('frame_change_method'))],
+    [sg.pin(sg.Column([
+        [sg.Text("SSIM Threshold (0-100):", size=(38, 1), key='-LBL-SSIM-'),
+         sg.Input(DEFAULT_SSIM_THRESHOLD, key="--ssim_threshold", size=(10, 1), enable_events=True,
+                  right_click_menu=make_reset_menu("--ssim_threshold"))],
+    ], key='-SSIM-SETTINGS-', pad=(0, 0)))],
+    [sg.pin(sg.Column([
+        [sg.Text("Block Size (pixels):", size=(38, 1), key='-LBL-BLOCK-SIZE-'),
+         sg.Input(DEFAULT_BLOCK_SIZE, key="--block_size", size=(10, 1), enable_events=True,
+                  right_click_menu=make_reset_menu("--block_size"))],
+        [sg.Text("MAE Threshold (0-255):", size=(38, 1), key='-LBL-MAE-THRESHOLD-'),
+         sg.Input(DEFAULT_MAE_THRESHOLD, key="--mae_threshold", size=(10, 1), enable_events=True,
+                  right_click_menu=make_reset_menu("--mae_threshold"))],
+    ], key='-MAE-SETTINGS-', visible=False, pad=(0, 0)))],
+    [sg.Text("Subtitle Format:", size=(38, 1), key='-LBL-SUBTITLE-FORMAT-'),
+     sg.Combo(['srt', 'ass'], default_value='srt', key='--subtitle_format', size=(15, 1), readonly=True,
+              enable_events=True, right_click_menu=make_reset_menu('--subtitle_format'))],
+    [sg.Checkbox("Recover subtitle boundaries (fades and missed frames)", default=False, key='--refine_subtitle_tracks',
+                 enable_events=True, right_click_menu=make_reset_menu('--refine_subtitle_tracks'))],
+    [sg.Checkbox("Restore fade animation (ASS only)", default=False, key='--restore_fade_animation', disabled=True,
+                 enable_events=True, right_click_menu=make_reset_menu('--restore_fade_animation'))],
     [sg.Text("Max OCR Image Width (pixel):", size=(38, 1), key='-LBL-OCR_WIDTH-'),
      sg.Input(DEFAULT_OCR_IMAGE_MAX_WIDTH, key="--ocr_image_max_width", size=(10, 1), enable_events=True, right_click_menu=make_reset_menu("--ocr_image_max_width"))],
     [sg.Checkbox("Disable Frame Stitching", default=False, key="--disable_stitching", enable_events=True, right_click_menu=make_reset_menu("--disable_stitching"))],
@@ -2639,7 +3116,7 @@ tab2_content = [
      sg.Input(DEFAULT_FRAMES_TO_SKIP, key="--frames_to_skip", size=(10, 1), enable_events=True, right_click_menu=make_reset_menu("--frames_to_skip"))],
     [sg.Text("Minimum Subtitle Duration (seconds):", size=(38, 1), key='-LBL-MIN_DURATION-'),
      sg.Input(DEFAULT_MIN_SUBTITLE_DURATION, key="--min_subtitle_duration", size=(10, 1), enable_events=True, right_click_menu=make_reset_menu("--min_subtitle_duration"))],
-    [sg.Checkbox("Enable GPU Usage", default=True, key="--use_gpu", enable_events=True, right_click_menu=make_reset_menu("--use_gpu"))],
+    [sg.Checkbox("Enable GPU Usage", default=GPU_RUNTIME_AVAILABLE, disabled=not GPU_RUNTIME_AVAILABLE, key="--use_gpu", enable_events=True, right_click_menu=make_reset_menu("--use_gpu"))],
     [sg.Checkbox("Use Full Frame OCR", default=False, key="--use_fullframe", enable_events=True, right_click_menu=make_reset_menu("--use_fullframe"))],
     [sg.Checkbox("Enable Dual Zone OCR", default=False, key="--use_dual_zone", enable_events=True, right_click_menu=make_reset_menu("--use_dual_zone"))],
     [sg.Checkbox("Enable Subtitle Alignment", default=False, key="enable_subtitle_alignment", enable_events=True, right_click_menu=make_reset_menu("enable_subtitle_alignment"))],
@@ -2650,17 +3127,20 @@ tab2_content = [
     [sg.Checkbox("Enable Angle Classification", default=False, key="--use_angle_cls", enable_events=True, right_click_menu=make_reset_menu("--use_angle_cls"))],
     [sg.Checkbox("Enable Post Processing", default=False, key="--post_processing", enable_events=True, right_click_menu=make_reset_menu("--post_processing"))],
     [sg.Checkbox("Normalize Traditional to Simplified Chinese", default=True, key="--normalize_to_simplified_chinese", enable_events=True, right_click_menu=make_reset_menu("--normalize_to_simplified_chinese"))],
-    [sg.Checkbox("Use Server Model", default=False, key="--use_server_model", enable_events=True, right_click_menu=make_reset_menu("--use_server_model"))],
-    [sg.Checkbox("Save OCR Images (Detection/OCR)", default=False, key="--save_ocr_images", enable_events=True, right_click_menu=make_reset_menu("--save_ocr_images"))],
-    [sg.Text("OCR Images Output Directory:", size=(38, 1), key='-LBL-OCR_IMAGES_DIR-'),
-     sg.Input(DEFAULT_DOCUMENTS_DIR, key="--ocr_images_output_dir", disabled_readonly_background_color=sg.theme_input_background_color(), readonly=True, disabled=True, size=(24, 1), enable_events=True, right_click_menu=make_reset_menu("--ocr_images_output_dir")),
-     sg.Button("Open Folder...", key="-BTN-OCR_IMAGES_FOLDER_BROWSE-", disabled=True)],
+    [sg.Checkbox("Save OCR Logs", default=False, key="--save_ocr_logs", enable_events=True, right_click_menu=make_reset_menu("--save_ocr_logs"))],
+    [sg.Text("Log Level:", size=(38, 1), key='-LBL-LOG_LEVEL-'),
+     sg.Combo([], key="--log_level", size=(14, 1), auto_size_text=False, readonly=True, enable_events=True, right_click_menu=make_reset_menu("--log_level")),
+     sg.Text("(Keeps last 3 finished runs)", key='-LBL-LOG_RETENTION_NOTE-', font=("Arial", scale_font_size(8)))],
+    [sg.Text("OCR Log Output Directory:", size=(38, 1), key='-LBL-OCR_LOGS_DIR-'),
+     sg.Input(DEFAULT_OCR_LOGS_DIR, key="--log_dir", disabled_readonly_background_color=sg.theme_input_background_color(), readonly=True, disabled=True, size=(24, 1), enable_events=True, right_click_menu=make_reset_menu("--log_dir")),
+     sg.Button("Open Folder...", key="-BTN-OCR_LOGS_FOLDER_BROWSE-", disabled=True),
+     sg.Button("Open", key="-BTN-OPEN_OCR_LOGS_DIR-", disabled=True)],
     [sg.Push(),
      sg.Button("Reset to Defaults", key="-RESET_OCR_SETTINGS-", pad=((5, 5), (15, 3))),
      sg.Button("Info", key="-RESET_OCR_SETTINGS_INFO-", pad=((5, 5), (15, 3))),
      sg.Push()],
     [sg.HorizontalSeparator()],
-    [sg.Text("VideOCR Settings:", font=("Arial", scale_font_size(10), "bold"), key='-LBL-VIDEOCR_SETTINGS-')],
+    [sg.Text("VideOCR-FadeEnhanced Settings:", font=("Arial", scale_font_size(10), "bold"), key='-LBL-VIDEOCR_SETTINGS-')],
     [
         sg.Column([
             [sg.Text("UI Language:", size=(30, 1), key='-LBL-UI_LANG-'), VerticalStrut()],
@@ -2712,14 +3192,14 @@ tab2_layout = [[sg.Column(tab2_content,
 tab3_layout = [
     [sg.Column([
         [sg.Text("")],
-        [sg.Text("VideOCR", font=("Arial", scale_font_size(16), "bold"))],
+        [sg.Text(APP_NAME, font=("Arial", scale_font_size(16), "bold"))],
         [sg.Text(f"Version: {PROGRAM_VERSION}", font=("Arial", scale_font_size(11)), key='-LBL-ABOUT_VERSION-')],
-        [sg.Text("")],
+        [sg.Text(PROJECT_URL, font=("Arial", scale_font_size(11), "underline"), enable_events=True, key="-PROJECT_LINK-")],
         [sg.Text("Get the newest version here:", font=("Arial", scale_font_size(11)), key='-LBL-GET_NEWEST-')],
-        [sg.Text("https://github.com/timminator/VideOCR/releases", font=("Arial", scale_font_size(11), 'underline'), enable_events=True, key="-GITHUB_RELEASES_LINK-")],
+        [sg.Text(PROJECT_URL + "/releases", font=("Arial", scale_font_size(11), 'underline'), enable_events=True, key="-GITHUB_RELEASES_LINK-")],
         [sg.Text("")],
         [sg.Text("Found a bug or have a suggestion? Feel free to open an issue at:", font=("Arial", scale_font_size(11)), key='-LBL-BUG_REPORT-')],
-        [sg.Text("https://github.com/timminator/VideOCR/issues", font=("Arial", scale_font_size(11), 'underline'), enable_events=True, key="-GITHUB_ISSUES_LINK-")],
+        [sg.Text(PROJECT_URL + "/issues", font=("Arial", scale_font_size(11), 'underline'), enable_events=True, key="-GITHUB_ISSUES_LINK-")],
         [sg.Text("")],
         [sg.HorizontalSeparator()],
     ], element_justification='c', expand_x=True, expand_y=True)]
@@ -2808,7 +3288,7 @@ def stretch_scrollable_col(col_key: str, max_height: int | None = None) -> None:
 
 make_dpi_aware()
 
-window = sg.Window("VideOCR", layout, relative_location=(0, y_offset), icon=ICON_PATH, finalize=True, resizable=True)
+window = sg.Window(APP_NAME, layout, relative_location=(0, y_offset), icon=ICON_PATH, finalize=True, resizable=True)
 
 # Resize vertical struts and resize window with new total height
 scaled_btn_height = window["-BTN-OPEN-FILE-"].Widget.winfo_reqheight()
@@ -2862,6 +3342,41 @@ if sys.platform == "win32":
 load_settings(window)
 
 update_gui_text(window)
+update_frame_change_controls(window)
+update_fade_controls(window)
+
+def install_home_log_resize() -> None:
+    column = window['-TAB1_COL-']
+    frame = column.TKColFrame
+    canvas = frame.canvas
+    log = window['-OUTPUT-'].Widget
+    max_rows = int(log.cget('height'))
+    line_height = int(log.tk.call('font', 'metrics', log.cget('font'), '-linespace'))
+
+    def fit_log(event=None):
+        available = canvas.winfo_height()
+        if available <= 1:
+            return
+        spare = available - frame.TKFrame.winfo_reqheight()
+        rows = int(log.cget('height'))
+        target = max(2, min(max_rows, rows + spare // line_height))
+        if target != rows:
+            log.configure(height=target)
+            return  # The inner frame will report its new geometry.
+        frame.set_scrollregion()
+        if spare < 0:
+            if not column.vsb.winfo_manager():
+                column.vsb.pack(side='right', fill='y', before=canvas)
+        else:
+            canvas.yview_moveto(0)
+            column.vsb.pack_forget()
+
+    canvas.bind('<Configure>', fit_log, add='+')
+    frame.TKFrame.bind('<Configure>', fit_log, add='+')
+    canvas.after_idle(fit_log)
+
+
+install_home_log_resize()
 
 if sys.platform == 'win32':
     prog = PyTaskbar.Progress(int(window.TKroot.wm_frame(), 16))
@@ -3023,6 +3538,7 @@ def force_mouse_up(event: Any) -> None:
 window['-GRAPH-'].Widget.bind('<ButtonRelease-1>', force_mouse_up, add='+')
 
 # --- Cursor Change Logic for -GITHUB_ISSUES_LINK- ---
+window["-PROJECT_LINK-"].Widget.config(cursor="hand2")
 issues_link_element = window['-GITHUB_ISSUES_LINK-']
 
 
@@ -3068,16 +3584,16 @@ if not save_in_video_dir_checked_at_start:
 # --- Define the list of keys that, when changed, should trigger a settings save ---
 KEYS_TO_AUTOSAVE = [
     '-UI_LANG_COMBO-',
-    '-OCR_ENGINE_COMBO-',
     '-LANG_COMBO-',
     '-SUBTITLE_POS_COMBO-',
-    '--time_start',
-    '--time_end',
+    *DEFAULT_VIDEO_TIMES,
     '--conf_threshold',
     '--sim_threshold',
     '--max_merge_gap',
     '--brightness_threshold',
-    '--ssim_threshold',
+    'frame_change_method',
+    *FRAME_CHANGE_NUMERIC_SETTINGS,
+    '--subtitle_format', '--refine_subtitle_tracks', '--restore_fade_animation',
     '--ocr_image_max_width',
     '--disable_stitching',
     '--frames_to_skip',
@@ -3090,9 +3606,11 @@ KEYS_TO_AUTOSAVE = [
     '--use_angle_cls',
     '--post_processing',
     '--min_subtitle_duration',
-    '--use_server_model',
-    '--save_ocr_images',
-    '--ocr_images_output_dir',
+    '--det_model',
+    '--rec_model',
+    '--save_ocr_logs',
+    '--log_level',
+    '--log_dir',
     '--keyboard_seek_step',
     '--default_output_dir',
     '--save_in_video_dir',
@@ -3206,7 +3724,18 @@ while True:
     # --- Save settings ---
     if event in KEYS_TO_AUTOSAVE:
         if values is not None:
+            if event in ('--det_model', '--rec_model'):
+                update_model_mode_controls(window, values)
+            if event in DEFAULT_VIDEO_TIMES:
+                remember_video_times(video_path, {event: values[event]})
             save_settings(window, values)
+
+        if event == 'frame_change_method':
+            update_frame_change_controls(window)
+        if event in ('--subtitle_format', '--refine_subtitle_tracks'):
+            update_fade_controls(window)
+        if event == '--subtitle_format':
+            change_output_format(window, values)
 
         if event == '--brightness_threshold':
             brightness_last_event_time = time.time()
@@ -3215,8 +3744,8 @@ while True:
         if event in ('enable_subtitle_alignment', '--use_dual_zone'):
             update_alignment_controls(window, values)
 
-        if event == '--save_ocr_images':
-            update_ocr_images_controls(window, values)
+        if event == '--save_ocr_logs':
+            update_ocr_logs_controls(window, values)
 
         if event == '--use_dual_zone' or event == '--use_fullframe':
             reset_crop_state()
@@ -3239,10 +3768,9 @@ while True:
         elif event == '-LANG_COMBO-':
             if video_path:
                 current_out = values.get('--output', '')
+                extension = values.get('--subtitle_format', 'srt')
                 selected_lang_name = values.get('-LANG_COMBO-', DEFAULT_SUBTITLE_LANGUAGE)
-                selected_engine_display = values.get('-OCR_ENGINE_COMBO-', DEFAULT_OCR_ENGINE)
-
-                if "Google Lens" in selected_engine_display:
+                if uses_google_lens(values):
                     iso_code = lens_abbr_lookup.get(selected_lang_name, 'en')
                 else:
                     paddle_code = paddle_abbr_lookup.get(selected_lang_name, 'en')
@@ -3257,19 +3785,19 @@ while True:
                     )
                     base_name = None
 
-                    if len(p.suffixes) >= 2 and p.suffixes[-1].lower() == '.srt' and p.suffixes[-2][1:] in known_codes:
+                    if len(p.suffixes) >= 2 and p.suffixes[-1].lower() in ('.srt', '.ass') and p.suffixes[-2][1:] in known_codes:
                         base_name = p.name[:-(len(p.suffixes[-2]) + len(p.suffixes[-1]))]
 
-                    elif p.suffix.lower() == '.srt':
+                    elif p.suffix.lower() in ('.srt', '.ass'):
                         base_name = p.stem
 
                     if base_name:
-                        new_filename = f"{base_name}.{iso_code}.srt"
+                        new_filename = f"{base_name}.{iso_code}.{extension}"
                         new_out = directory / new_filename
 
                         counter = 1
                         while new_out.exists():
-                            new_filename = f"{base_name}({counter}).{iso_code}.srt"
+                            new_filename = f"{base_name}({counter}).{iso_code}.{extension}"
                             new_out = directory / new_filename
                             counter += 1
 
@@ -3282,26 +3810,8 @@ while True:
                     output_path = generate_output_path(video_path, values)
                     window['--output'].update(str(output_path))
 
-        elif event == '-OCR_ENGINE_COMBO-':
-            selected_engine = values['-OCR_ENGINE_COMBO-']
-            current_lang = values['-LANG_COMBO-']
-
-            if "Google Lens" in selected_engine:
-                new_values = lens_display_names
-            else:
-                new_values = paddle_display_names
-
-            if current_lang in new_values:
-                new_value = current_lang
-            else:
-                new_value = DEFAULT_SUBTITLE_LANGUAGE
-
-            window['-LANG_COMBO-'].update(values=new_values, value=new_value)
-
-            if video_path:
-                window.write_event_value('-LANG_COMBO-', new_value)
-
-            save_settings(window, values)
+        elif event == '--rec_model' and video_path:
+            window.write_event_value('-LANG_COMBO-', values['-LANG_COMBO-'])
 
     if event == sg.WIN_CLOSED:
         video_manager.close()
@@ -3411,25 +3921,25 @@ while True:
             values['--default_output_dir'] = folder
             save_settings(window, values)
 
-    elif event == '-BTN-OCR_IMAGES_FOLDER_BROWSE-':
-        folder = sg.tk.filedialog.askdirectory()
+    elif event == '-BTN-OCR_LOGS_FOLDER_BROWSE-':
+        initial_dir = values.get('--log_dir') if values.get('--log_dir') and os.path.isdir(values['--log_dir']) else None
+        folder = sg.tk.filedialog.askdirectory(initialdir=initial_dir, parent=window.TKroot) if initial_dir else sg.tk.filedialog.askdirectory(parent=window.TKroot)
         if folder:
-            window['--ocr_images_output_dir'].update(folder)
-            values['--ocr_images_output_dir'] = folder
+            window['--log_dir'].update(folder)
+            values['--log_dir'] = folder
             save_settings(window, values)
 
-    elif event == '-BTN-OCR-INFO-':
-        custom_popup(window, LANG.get('engine_info', "OCR Engine Information"), LANG.get('engine_message', (
-            "PaddleOCR (Det. + Rec.):\n"
-            "• 100% local processing.\n"
-            "• Both text detection and recognition are done locally.\n\n"
-            "PaddleOCR (Det.) + Google Lens (Rec.):\n"
-            "• Hybrid processing.\n"
-            "• PaddleOCR handles text detection locally.\n"
-            "• Google Lens (online) handles text recognition.\n"
-            "• Requires an active internet connection.")),
-            icon=ICON_PATH
-        )
+    elif event == '-BTN-OPEN_OCR_LOGS_DIR-':
+        target_dir = (values.get('--log_dir') or '').strip()
+        if target_dir and os.path.isdir(target_dir):
+            open_directory_in_explorer(target_dir)
+        else:
+            custom_popup(
+                window,
+                LANG.get('title_error', "Error"),
+                LANG.get('error_log_dir_not_found', "Log directory does not exist yet:\n{}").format(target_dir or DEFAULT_OCR_LOGS_DIR),
+                icon=ICON_PATH,
+            )
 
     elif event == '-NEW_VERSION_FOUND-':
         update_popup(
@@ -3442,8 +3952,11 @@ while True:
     elif event == '-BTN-CHECK_UPDATE_MANUAL-':
         threading.Thread(target=check_for_updates, args=(window, True), daemon=True).start()
 
+    elif event == '-NO_RELEASE-':
+        custom_popup(window, APP_NAME, LANG.get("update_no_release", "No public release available."), icon=ICON_PATH)
+
     elif event == '-NO_UPDATE_FOUND-':
-        custom_popup(window, LANG.get('update_title_uptodate', "Up to Date"), LANG.get('update_msg_uptodate', "You are running the latest version of VideOCR."), icon=ICON_PATH)
+        custom_popup(window, LANG.get('update_title_uptodate', "Up to Date"), LANG.get('update_msg_uptodate', "You are running the latest version of VideOCR-FadeEnhanced."), icon=ICON_PATH)
 
     elif event == '-UPDATE_CHECK_FAILED-':
         custom_popup(window, LANG.get('update_title_error', "Error"), LANG.get('update_msg_error', "Failed to check for updates.\nPlease check your internet connection."), icon=ICON_PATH)
@@ -3462,11 +3975,14 @@ while True:
             icon=ICON_PATH
         )
 
+    elif event == "-PROJECT_LINK-":
+        webbrowser.open(PROJECT_URL)
+
     elif event == "-GITHUB_ISSUES_LINK-":
-        webbrowser.open("https://github.com/timminator/VideOCR/issues")
+        webbrowser.open(PROJECT_URL + "/issues")
 
     elif event == "-GITHUB_RELEASES_LINK-":
-        webbrowser.open("https://github.com/timminator/VideOCR/releases")
+        webbrowser.open(PROJECT_URL + "/releases")
 
     elif event == '-SAVE_AS_BTN-':
         output_path = values["--output"]
@@ -3478,8 +3994,14 @@ while True:
 
         # Usage of tkinter.tkFileDialog instead of sg.popup_get_file because of the window placement on screen
         filename_chosen = sg.tk.filedialog.asksaveasfilename(
-            defaultextension='srt',
-            filetypes=((save_as_filter_name, "*.srt"), (save_as_all_files, "*.*")),
+            defaultextension=values['--subtitle_format'],
+            filetypes=(
+                (LANG.get('save_as_filter_ass', 'Advanced SubStation Alpha'), '*.ass'),
+                (save_as_filter_name, '*.srt'), (save_as_all_files, '*.*')
+            ) if values['--subtitle_format'] == 'ass' else (
+                (save_as_filter_name, '*.srt'), (LANG.get('save_as_filter_ass', 'Advanced SubStation Alpha'), '*.ass'),
+                (save_as_all_files, '*.*')
+            ),
             initialdir=output_file_path.parent,
             initialfile=output_file_path.stem,
             parent=window.TKroot,
@@ -3488,6 +4010,11 @@ while True:
 
         if filename_chosen != "":
             window["--output"].update(filename_chosen)
+            extension = pathlib.Path(filename_chosen).suffix.lower()[1:]
+            if extension in ('srt', 'ass') and extension != values['--subtitle_format']:
+                window['--subtitle_format'].update(extension)
+                update_fade_controls(window)
+                save_settings(window, {**values, '--subtitle_format': extension})
 
     elif event == '-WINDOW_RESTORED-':
         if '-GRAPH-' in window.AllKeysDict:
@@ -3510,6 +4037,7 @@ while True:
         orig_w, orig_h, duration_ms = video_manager.open(video_path).values()
 
         if orig_w > 0 and orig_h > 0 and duration_ms > 0:
+            update_video_time_fields(window, get_video_times(video_path))
             original_frame_width = orig_w
             original_frame_height = orig_h
             video_duration_ms = duration_ms
@@ -3600,6 +4128,7 @@ while True:
             custom_popup(window, popup_title, popup_msg.format(video_path), icon=ICON_PATH)
             video_path = None
             video_duration_ms = 0.0
+            update_video_time_fields(window, get_video_times(None))
 
     # --- Slider Moved ---
     elif event == "-SLIDER-" and video_path and video_duration_ms > 0:
@@ -3915,7 +4444,7 @@ while True:
 
             video_duration_ms = duration_ms
 
-            args, errors = get_processing_args(values, window)
+            args, errors = get_processing_args({**values, **get_video_times(v_path)}, window)
             if errors or args is None:
                 errors_to_display = errors if errors is not None else []
                 skipped_videos.append(f"{os.path.basename(v_path)}: {errors_to_display[0]}")
@@ -4245,28 +4774,53 @@ while True:
                 # Restore Engine selection
                 saved_engine = args.get('ocr_engine', 'paddleocr')
                 if saved_engine == 'google_lens':
-                    engine_display = OCR_ENGINES[1]
                     active_lang_list = lens_display_names
                     lookup = lens_abbr_lookup
                 else:
-                    engine_display = OCR_ENGINES[0]
                     active_lang_list = paddle_display_names
                     lookup = paddle_abbr_lookup
-
-                window['-OCR_ENGINE_COMBO-'].update(value=engine_display)
 
                 # Restore Language based on the restored engine
                 saved_lang_abbr = args.get('lang', 'en')
                 disp_name = next((k for k, v in lookup.items() if v == saved_lang_abbr), DEFAULT_SUBTITLE_LANGUAGE)
                 window['-LANG_COMBO-'].update(values=active_lang_list, value=disp_name)
 
+                saved_method = args.get('frame_change_method', 'ssim')
+                window['frame_change_method'].update(value=FRAME_CHANGE_METHOD_LABELS.get(saved_method, 'SSIM'))
+                active_params = ('--block_size', '--mae_threshold') if saved_method == 'block_mae' else ('--ssim_threshold',)
+                for key in active_params:
+                    window[key].update(value=args.get(key[2:], FRAME_CHANGE_NUMERIC_SETTINGS[key][3]))
+                update_frame_change_controls(window)
+                update_video_time_fields(window, {
+                    key: args.get(key[2:], default) for key, default in DEFAULT_VIDEO_TIMES.items()
+                })
+
+                window['--subtitle_format'].update(args.get('subtitle_format') or
+                                                   ('ass' if args.get('output', '').lower().endswith('.ass') else 'srt'))
+                window['--refine_subtitle_tracks'].update(args.get('refine_subtitle_tracks', False))
+                window['--restore_fade_animation'].update(args.get('restore_fade_animation', False))
                 # Restore remaining simple arguments
                 for arg_key, arg_val in args.items():
-                    if arg_key in ('ocr_engine', 'lang', 'subtitle_alignment', 'subtitle_alignment2'):
+                    if arg_key in ('ocr_engine', 'lang', 'subtitle_alignment', 'subtitle_alignment2', 'det_model', 'rec_model', 'log_level', 'log_dir', 'save_ocr_images', 'ocr_images_output_dir'):
                         continue
                     gui_key = f"--{arg_key}"
+                    if gui_key in DEFAULT_VIDEO_TIMES or gui_key in FRAME_CHANGE_NUMERIC_SETTINGS:
+                        continue
                     if gui_key in window.AllKeysDict:
                         window[gui_key].update(arg_val)
+
+                restored_logs = restore_log_args(args)
+                window['--save_ocr_logs'].update(restored_logs['--save_ocr_logs'])
+                update_log_level_combo(window, get_log_level_index(restored_logs['--log_level']))
+                if restored_logs['--log_dir']:
+                    window['--log_dir'].update(restored_logs['--log_dir'])
+
+                update_fade_controls(window)
+
+                legacy_fallback = 'server' if args.get('use_server_model', False) else 'standard'
+                restored_det = args.get('det_model', legacy_fallback)
+                restored_rec = 'google_lens' if saved_engine == 'google_lens' else args.get('rec_model', legacy_fallback)
+                update_model_mode_combos(window, get_model_mode_index(restored_det, True), get_model_mode_index(restored_rec))
 
                 # Restore subtitle alignment
                 saved_align1 = args.get('subtitle_alignment', DEFAULT_SUBTITLE_ALIGNMENT)
@@ -4275,8 +4829,12 @@ while True:
                 update_alignment_combos(window, get_alignment_index(saved_align1), get_alignment_index(saved_align2))
 
                 current_gui_values = window.read(timeout=0)[1]
+                if not GPU_RUNTIME_AVAILABLE and '--use_gpu' in window.AllKeysDict:
+                    window['--use_gpu'].update(False, disabled=True)
+                    current_gui_values['--use_gpu'] = False
                 update_alignment_controls(window, current_gui_values)
-                update_ocr_images_controls(window, current_gui_values)
+                update_ocr_logs_controls(window, current_gui_values)
+                update_model_mode_controls(window, current_gui_values)
 
                 new_boxes: list[dict[str, Any]] = []
 

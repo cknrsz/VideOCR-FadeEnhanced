@@ -243,6 +243,45 @@ def create_final_archive(folder_path: Path, build_target: str) -> None:
         sys.exit(1)
 
 
+def write_component_files(app: Path, output: Path, include: Path) -> None:
+    """Bind optional external archives by digest and list only managed files for upgrades."""
+    import hashlib
+    import zipfile
+
+    files = []
+    entries = []
+    for kind in ("det", "rec"):
+        for size in ("small", "medium", "manga"):
+            folder = app / "PaddleOCR.PP-OCRv6.support.files" / kind / f"PP-OCRv6_{size}_{kind}"
+            files.extend((kind[0] + size, str(p.relative_to(app))) for p in folder.rglob("*") if p.is_file())
+    lens = next(app.glob("Chrome-Lens-OCR-*"))
+    files.extend(("lens", str(p.relative_to(app))) for p in lens.rglob("*") if p.is_file())
+    addons = sorted(output.glob(f"VideOCR-FadeEnhanced-v{APP_VERSION}-Hayai-*.zip"))
+    if addons:
+        if len(addons) != 3:
+            raise ValueError("Expected three Hayai archives")
+        entries.append("#define HayaiFiles")
+        for i, archive in enumerate(addons, 1):
+            with archive.open("rb") as stream:
+                digest = hashlib.file_digest(stream, "sha256").hexdigest()
+            with zipfile.ZipFile(archive) as z:
+                size = sum(item.file_size for item in z.infolist())
+                for name in z.namelist():
+                    path = Path(name)
+                    if path.parts[0] != "hayai" or ".." in path.parts or ":" in name:
+                        raise ValueError(name)
+                    files.append(("hayai", str(path)))
+            entries.extend([
+                f'#define Hayai{i} "{archive.name}"',
+                f'Source: "{{src}}\\{archive.name}"; DestDir: "{{app}}"; Components: hayai; '
+                f'Flags: external extractarchive ignoreversion recursesubdirs; ExternalSize: {size}; Hash: "{digest}"',
+            ])
+    manifest = include.with_name("managed.txt")
+    manifest.write_text("".join(f"{key}|{name}\n" for key, name in files), encoding="utf-8-sig")
+    entries.append(f'Source: "{manifest}"; Flags: dontcopy')
+    include.write_text("\n".join(entries), encoding="utf-8-sig")
+
+
 def create_windows_installer(final_app_path: Path, args: argparse.Namespace) -> None:
     """Creates a Windows installer using Inno Setup by passing parameters to the compiler."""
     if sys.platform != "win32":
@@ -256,7 +295,7 @@ def create_windows_installer(final_app_path: Path, args: argparse.Namespace) -> 
         print("         or provide the path to iscc.exe using the --iscc argument.")
         return
 
-    display_target_name = final_app_path.name.replace("VideOCR-", "").replace(f"-v{APP_VERSION}", "")
+    display_target_name = final_app_path.name.replace("VideOCR-FadeEnhanced-", "").replace(f"-v{APP_VERSION}", "")
     print_header(f"Creating Windows Installer for {display_target_name}")
 
     script_path = Path("Installer/Windows/installer_template.iss")
@@ -264,14 +303,15 @@ def create_windows_installer(final_app_path: Path, args: argparse.Namespace) -> 
         print(f"WARNING: Installer script not found at '{script_path}'. Skipping installer creation.")
         return
 
-    releases_dir = final_app_path.parent
-    output_filename = f"{final_app_path.name}-setup-x64"
+    releases_dir = Path(getattr(args, "installer_output", None) or final_app_path.parent)
+    output_filename = final_app_path.name.removesuffix("-x64") + "-setup-x64"
 
     command = [
         iscc_exe,
         "/Qp",
         f"/DMyAppVersion={APP_VERSION}",
         f"/DSourceDir={str(final_app_path.resolve())}",
+        f"/DLensDir={next(final_app_path.glob('Chrome-Lens-OCR-*')).name}",
         f"/DOutputBaseFilename={output_filename}",
         f"/DOutputDir={str(releases_dir.resolve())}",
     ]
@@ -287,13 +327,26 @@ def create_windows_installer(final_app_path: Path, args: argparse.Namespace) -> 
         command.append(iscc_sign_param)
         command.append('/DUseSignTool')
 
-    command.append(str(script_path))
-
-    run_command(command)
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        include = Path(tmp) / "components.iss"
+        write_component_files(final_app_path, releases_dir, include)
+        command.append(f"/DComponentFiles={include}")
+        command.append(str(script_path))
+        run_command(command)
     print("\nInstaller created successfully.")
 
 
 # --- Main Build Logic ---
+def copy_model_notices(source: Path, destination: Path) -> None:
+    notices = destination / "models" / "PP-OCRv6_manga"
+    notices.mkdir(parents=True, exist_ok=True)
+    for name in ("LICENSE", "MODEL_CARD.md", "SHA256SUMS"):
+        shutil.copy2(source / "models" / "PP-OCRv6_manga" / name, notices / name)
+    for name in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
+        shutil.copy2(source / name, destination / name)
+
+
 def package_target(build_target: str, args: argparse.Namespace, releases_dir: Path, base_gui_dist: Path | None, base_cli_dist: Path, paddle_version: str, chrome_lens_version: str) -> None:
     """Packages a single distribution for the specified target using pre-compiled files."""
 
@@ -351,6 +404,21 @@ def package_target(build_target: str, args: argparse.Namespace, releases_dir: Pa
     extract_archive(paddle_archive_path, temp_cli_dist)
     extract_archive(chrome_lens_archive_path, temp_cli_dist)
 
+    copy_model_notices(Path.cwd(), temp_cli_dist)
+    # Bundle PP-OCRv6_manga detection and recognition models into support files
+    manga_src_root = Path("models/PP-OCRv6_manga")
+    support_root = temp_cli_dist / "PaddleOCR.PP-OCRv6.support.files"
+    for kind, subdir in (("det", "PP-OCRv6_manga_det"), ("rec", "PP-OCRv6_manga_rec")):
+        src_dir = manga_src_root / kind / subdir
+        if not src_dir.is_dir():
+            print(f"ERROR: Missing bundled Manga model directory: {src_dir}")
+            sys.exit(1)
+        dst_dir = support_root / kind / subdir
+        if dst_dir.exists():
+            shutil.rmtree(dst_dir)
+        shutil.copytree(src_dir, dst_dir)
+        print(f"Bundled Manga model '{subdir}' into '{dst_dir}'")
+
     print("Cleaning up downloaded archives...")
     os.remove(pp_ocrv6_support_archive_path)
     os.remove(font_support_archive_path)
@@ -387,7 +455,7 @@ def package_target(build_target: str, args: argparse.Namespace, releases_dir: Pa
     shutil.copytree(temp_cli_dist, final_cli_path)
 
     if not is_cli_only and temp_gui_dist:
-        final_app_folder_name = f"VideOCR-{base_target_name}-v{APP_VERSION}{cuda_suffix}{release_tag}{os_suffix}"
+        final_app_folder_name = f"VideOCR-FadeEnhanced-{base_target_name}-v{APP_VERSION}{cuda_suffix}{release_tag}{os_suffix}"
 
         # Merge CLI into GUI
         print(f"Merging CLI files into GUI root for {final_app_folder_name}...")
@@ -437,6 +505,102 @@ def package_target(build_target: str, args: argparse.Namespace, releases_dir: Pa
         create_final_archive(final_cli_path, build_target)
 
 
+def package_hayai(runtime: Path, output: Path) -> None:
+    """Three independent archives usable by Setup and by portable users."""
+    import zipfile
+    groups: list[list[Path]] = [[], [], []]
+    sizes = [0, 0, 0]
+    payload = []
+    for path in runtime.rglob("*"):
+        rel = path.relative_to(runtime)
+        if rel.parts[0] not in {"model", "python", "worker.py", "model.json", "siglip.json", "LICENSE-Apache-2.0.txt"}:
+            continue
+        if "__pycache__" in rel.parts or path.suffix in {".pyc", ".pyo", ".log"} or path.name == "direct_url.json":
+            continue
+        if rel.parent.as_posix() in {"python/hf5/bin", "python/Lib/site-packages/bin"}:
+            continue
+        if path.is_file():
+            payload.append((path.stat().st_size, rel))
+    for size, rel in sorted(payload, reverse=True):
+        index = sizes.index(min(sizes))
+        sizes[index] += size
+        groups[index].append(rel)
+    for index, group in enumerate(groups, 1):
+        archive = output / f"VideOCR-FadeEnhanced-v{APP_VERSION}-Hayai-{index}.zip"
+        with zipfile.ZipFile(archive, "x", zipfile.ZIP_DEFLATED, compresslevel=3) as bundle:
+            for rel in group:
+                bundle.write(runtime / rel, Path("hayai") / rel)
+        if archive.stat().st_size >= 2**31:
+            raise ValueError(f"{archive.name} exceeds GitHub's attachment limit")
+
+
+def hayai_gpu_build(args: argparse.Namespace) -> None:
+    """Compile in a fresh tree or assemble existing standalone builds. Never clean Releases."""
+    import tempfile
+
+    source = Path(__file__).resolve().parent
+    original = Path(args.reuse_gpu).resolve()
+    runtime = Path(args.hayai_runtime or source/'hayai').resolve()
+    modular = sys.platform == "win32" and args.windows_installer.lower() == "true"
+    name = f"VideOCR-FadeEnhanced-v{APP_VERSION}-Windows-x64"
+    release = Path(args.output_root or source/'Releases').resolve() / (name if modular else name + "-Hayai")
+    dependencies = ['PaddleOCR-GPU-v3.7.0-CUDA-12.9', 'Chrome-Lens-OCR-v3.4.0',
+                    'PaddleOCR.PP-OCRv6.support.files']
+    for path in [*(original/k for k in dependencies),runtime/'model/model.safetensors',runtime/'python/python.exe']:
+        if not path.exists():
+            raise FileNotFoundError(path)
+    if release.exists():
+        raise FileExistsError(f'Choose a new --output-root. Existing release preserved: {release}')
+    if args.compiled:
+        work = Path(args.compiled).resolve()
+    else:
+        (source/'build').mkdir(exist_ok=True)
+        work = Path(tempfile.mkdtemp(prefix='hayai-',dir=source/'build'))
+        for folder in ('CLI','languages','Installer'):
+            shutil.copytree(source/folder,work/folder,ignore=shutil.ignore_patterns('*.build','*.dist','__pycache__'))
+        for name in ('VideOCR.py','_version.py','gui_services.py'):
+            shutil.copy2(source/name,work/name)
+        for cwd,script in [(work,'VideOCR.py'),(work/'CLI','videocr_cli.py')]:
+            run_command([sys.executable,'-m','nuitka',script,'--lto=no'],cwd=cwd)
+    gui, cli = work/'VideOCR.dist',work/'CLI/videocr_cli.dist'
+    if not (gui/'VideOCR.exe').is_file() or not (cli/'videocr-cli.exe').is_file():
+        raise FileNotFoundError('Compile GUI and CLI first.')
+    release.parent.mkdir(exist_ok=True,parents=True)
+    stage = Path(tempfile.mkdtemp(prefix='hayai-staging-',dir=release.parent))
+    for folder in (gui,cli):
+        shutil.copytree(folder,stage,dirs_exist_ok=True)
+    for name in dependencies:
+        shutil.copytree(original/name,stage/name)
+    if modular:
+        for model in (source / "models/PP-OCRv6_manga").glob("*/*/inference.*"):
+            target = stage / "PaddleOCR.PP-OCRv6.support.files" / model.relative_to(source / "models/PP-OCRv6_manga")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(model, target)
+        copy_model_notices(source, stage)
+        if not args.notices:
+            raise ValueError("Provide the reviewed runtime license directory with --notices")
+        shutil.copytree(args.notices, stage / "licenses")
+        (stage / "portable_mode.txt").touch()
+        stage.rename(release)
+        package_hayai(runtime, release.parent)
+        create_windows_installer(release, args)
+        if args.archive.lower() == "true":
+            archive = release.with_name(release.name + "-portable.7z")
+            run_command(["7z", "a", "-t7z", "-mx=5", "-mmt=6", "-ms=512m", str(archive), "*"], cwd=release)
+        return
+    for name in ('model','python'):
+        shutil.copytree(runtime/name,stage/'hayai'/name,ignore=shutil.ignore_patterns('__pycache__'))
+    for path in (source/'hayai').iterdir():
+        if path.is_file():
+            shutil.copy2(path,stage/'hayai'/path.name)
+    copy_model_notices(source, stage)
+    shutil.copy2(source/'Hayai-Timing.cmd', stage/'Hayai-Timing.cmd')
+    shutil.copy2(source/'docs'/'zh'/'hayai.md',stage/'Hayai.md')
+    (stage/'portable_mode.txt').touch()
+    stage.rename(release)
+    print(f'Portable GPU release: {release}')
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="VideOCR Build Script", formatter_class=argparse.RawTextHelpFormatter)
     parser.add_argument(
@@ -480,7 +644,15 @@ def main() -> None:
         default=None,
         help="(Optional) Specify a release type (e.g., 'Beta', 'RC1') to append to the output artifact names."
     )
+    parser.add_argument('--reuse-gpu', help='Build a separate portable edition using a local GPU 3.7.0 CUDA 12.9 directory')
+    parser.add_argument('--notices', help='Reviewed runtime license directory for modular Windows builds')
+    parser.add_argument('--hayai-runtime', help='Prepared standalone Hayai runtime')
+    parser.add_argument('--compiled', help='Root of already compiled GUI and CLI distributions')
+    parser.add_argument('--output-root', help='Parent folder for new distributions')
     args = parser.parse_args()
+    if args.reuse_gpu:
+        hayai_gpu_build(args)
+        return
 
     is_cli_only = args.cli_only.lower() == 'true'
 
@@ -493,12 +665,11 @@ def main() -> None:
     paddle_version = get_latest_paddle_version()
     chrome_lens_version = get_latest_chrome_lens_version()
 
-    releases_dir = Path("Releases")
-    if releases_dir.exists():
-        print_header("Cleaning previous build artifacts")
-        print(f"Removing existing directory: {releases_dir}")
-        shutil.rmtree(releases_dir)
-    releases_dir.mkdir(exist_ok=True)
+    releases_dir = Path(args.output_root or 'Releases')
+    releases_dir.mkdir(exist_ok=True,parents=True)
+    if any(releases_dir.iterdir()):
+        import tempfile
+        releases_dir = Path(tempfile.mkdtemp(prefix='build-',dir=releases_dir))
 
     print_header("Compiling Binaries")
 

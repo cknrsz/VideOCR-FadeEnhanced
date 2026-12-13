@@ -3,7 +3,6 @@
     "tab_batch": "대기열",
     "tab_advanced": "고급 설정",
     "tab_about": "정보",
-
     "lbl_source": "소스:",
     "lbl_output_srt": "SRT 출력:",
     "lbl_ocr_engine": "OCR 엔진:",
@@ -33,14 +32,13 @@
     "lbl_log": "로그:",
     "video_file_types": "비디오 파일",
     "all_file_types": "모든 파일",
-
     "lbl_ocr_settings": "OCR 설정:",
     "lbl_time_start": "시작 시간 (예: 0:00 또는 1:23:45):",
     "tip_time_start": "처리를 시작할 시작 시간을 지정합니다.",
     "lbl_time_end": "종료 시간 (예: 0:10 또는 2:34:56):",
     "tip_time_end": "처리를 중지할 종료 시간을 지정합니다.",
     "lbl_conf_threshold": "신뢰도 임계값 (0-100):",
-    "tip_conf_threshold": "감지된 텍스트의 최소 신뢰도 점수입니다 (PaddleOCR 전용).",
+    "tip_conf_threshold": "감지된 텍스트의 최소 신뢰도 점수입니다 (PaddleOCR 전용).\nHayai requires horizontal Japanese and Manga or Server DET. Paddle confidence and angle classification do not apply.",
     "lbl_sim_threshold": "유사도 임계값 (0-100):",
     "tip_sim_threshold": "내용 유사성을 기반으로 텍스트 줄을 병합하는 임계값입니다.",
     "lbl_merge_gap": "최대 병합 간격 (초):",
@@ -87,10 +85,10 @@
     "chk_server_model": "서버 모델 사용",
     "tip_server_model": "더 높은 OCR 기능을 가진 서버 모델을 활성화합니다.\n이 모드는 더 나은 결과를 제공할 수 있지만 더 많은 컴퓨팅 파워도 필요합니다.\n이 모드를 사용할 때는 GPU를 강력히 권장합니다.",
     "chk_save_ocr_images": "OCR 이미지 저장 (감지/OCR)",
-    "tip_save_ocr_images": "감지 및 OCR에 사용된 이미지를 감지된 박스/텍스트와 함께\n디스크에 저장합니다. OCR 단계의 이미지는 PaddleOCR에서만\n저장되며, Google Lens에서는 아직 지원되지 않습니다.",
+    "tip_save_ocr_images": "PaddleOCR: 인식 결과가 표시된 이미지. Hayai: 줄별 이미지와 인식 기록. Google Lens: 검출 이미지만 저장.",
     "lbl_ocr_images_dir": "OCR 이미지 출력 디렉토리:",
     "tip_ocr_images_dir": "저장된 OCR 이미지가 배치될 폴더입니다.\n\"OCR 이미지 저장\"이 활성화되지 않으면 비활성화됩니다.",
-    "lbl_videocr_settings": "VideOCR 설정:",
+    "lbl_videocr_settings": "VideOCR-FadeEnhanced 설정:",
     "lbl_ui_lang": "UI 언어:",
     "tip_ui_lang": "애플리케이션의 표시 언어를 변경합니다.",
     "lbl_gui_scaling": "GUI 배율:",
@@ -111,8 +109,7 @@
     "chk_prevent_sleep": "시스템 절전 방지",
     "tip_prevent_sleep": "체크하면 처리 중 컴퓨터가 절전 모드로 들어가지 않습니다.",
     "chk_check_updates": "시작 시 업데이트 확인",
-    "tip_check_updates": "애플리케이션 시작 시 VideOCR의 새 버전을 자동으로 확인합니다.",
-    
+    "tip_check_updates": "애플리케이션 시작 시 VideOCR-FadeEnhanced의 새 버전을 자동으로 확인합니다.",
     "btn_reset_to_defaults": "기본값으로 재설정",
     "btn_info": "정보",
     "menu_reset_default": "기본값으로 재설정",
@@ -120,12 +117,10 @@
     "msg_reset_settings": "이 섹션의 모든 설정이 기본값으로 재설정됩니다.\n계속하시겠습니까?",
     "reset_info": "기본값으로 재설정",
     "reset_message": "'기본값으로 재설정'은 이 섹션의 모든 설정을 기본값으로 복원합니다.\n\n위의 개별 설정을 마우스 오른쪽 버튼으로 클릭하면 해당 설정만 기본값으로 재설정할 수도 있습니다.",
-
     "menu_copy_command": "명령어 복사",
     "tip_copy_command": "우클릭하면 실행하지 않고 동일한 CLI 명령어를 복사할 수 있습니다.",
     "error_no_video_for_copy": "\n명령어를 생성하려면 먼저 동영상을 선택하세요.\n",
     "msg_command_copied": "명령어가 클립보드에 복사되었습니다.\n",
-
     "btn_browse": "파일 열기...",
     "btn_browse_folder": "폴더 열기...",
     "btn_save_as": "다른 이름으로 저장...",
@@ -136,7 +131,6 @@
     "btn_add_all_to_queue": "대기열에 모두 추가",
     "btn_pause": "일시 정지",
     "btn_resume": "재개",
-
     "lbl_queue_title": "대기열",
     "col_video_file": "비디오 파일",
     "col_output_file": "출력 파일",
@@ -147,34 +141,29 @@
     "btn_edit": "편집",
     "btn_remove": "삭제",
     "btn_clear_queue": "대기열 비우기",
-
     "tip_batch_up": "선택한 작업을 대기열 위로 이동",
     "tip_batch_down": "선택한 작업을 대기열 아래로 이동",
     "tip_batch_reset": "취소된 작업 초기화",
     "tip_batch_edit": "편집을 위해 작업을 메인 창으로 보냄",
     "tip_batch_remove": "대기열에서 선택한 작업 삭제",
     "tip_batch_clear": "현재 대기열 비우기",
-
     "lbl_about_version": "버전: {version}",
     "lbl_get_newest": "최신 버전을 여기서 받으세요:",
     "lbl_bug_report": "버그를 발견했거나 제안이 있으신가요? 여기서 이슈를 열어주세요:",
-
     "update_title": "업데이트 사용 가능",
-    "update_available_1": "VideOCR의 새 버전 ({})이 사용 가능합니다!",
+    "update_available_1": "VideOCR-FadeEnhanced의 새 버전 ({})이 사용 가능합니다!",
     "update_available_2": "현재 버전 {}을 사용하고 있습니다.",
     "update_available_3": "아래 링크를 클릭하여 다운로드 페이지를 방문하세요:",
     "update_title_uptodate": "최신 상태",
-    "update_msg_uptodate": "VideOCR의 최신 버전을 실행하고 있습니다.",
+    "update_no_release": "현재 공개된 릴리스가 없습니다.",
+    "update_msg_uptodate": "VideOCR-FadeEnhanced의 최신 버전을 실행하고 있습니다.",
     "update_title_error": "오류",
     "update_msg_error": "업데이트 확인에 실패했습니다.\n인터넷 연결을 확인해주세요.",
-
     "btn_yes": "예",
     "btn_no": "아니요",
-
     "save_as_title": "다른 이름으로 저장",
     "save_as_filter_name": "SubRip 자막",
     "save_as_all_files": "모든 파일",
-
     "status_starting": "자막 추출을 시작합니다...\n",
     "status_success": "자막 파일 생성에 성공했습니다!\n",
     "status_cancelling": "\n프로세스를 취소하고 있습니다...\n",
@@ -186,12 +175,10 @@
     "batch_finished_count": "일괄 처리 완료: {}개 파일 처리됨.",
     "status_queue_cancelled": "대기열 취소됨",
     "status_queue_finished": "대기열 완료됨",
-    
     "lbl_step": "단계",
     "progress_step1_action": "비디오를 처리하는 중...",
     "progress_step2_action": "이미지 {current} / {total}에서 텍스트 감지를 수행하는 중 ({percent}%)",
     "progress_step3_action": "이미지 {current} / {total}에서 OCR을 수행하는 중 ({percent}%)",
-
     "cli_info_pass": "{}개의 이미지 그리드로 병합된 {}개의 필터링된 프레임에 대해 텍스트 감지 전용 패스를 실행하는 중...",
     "cli_filtered": "텍스트 감지 및 타이트 박스 SSIM 분석을 통해 {}개의 중복 프레임을 필터링했습니다.",
     "cli_analyzing": "프레임 {} / {} 분석 중",
@@ -202,9 +189,7 @@
     "log_reached_end": "종료 시간에 도달했습니다. 중지합니다.",
     "cli_note_lens_no_rec_images": "참고: Google Lens는 아직 OCR 이미지 저장을 지원하지 않습니다. 감지 이미지만 저장됩니다.",
     "unknown": "알 수 없음",
-
     "eta_step": "ETA 단계",
-
     "fatal_error_header": "--- 치명적 오류 ---",
     "fatal_error_reason_1": "시스템이 하드웨어 요구사항을 충족하지 않습니다.",
     "fatal_error_reason_2": "이유:",
@@ -225,7 +210,6 @@
     "error_no_process_to_cancel": "\n취소할 실행 중인 프로세스가 없습니다.\n",
     "title_error": "오류",
     "error_video_not_found": "비디오 파일을 찾을 수 없습니다:\n{}",
-
     "val_err_header": "검증 오류:\n",
     "val_err_start_time": "유효하지 않은 시작 시간 형식입니다. MM:SS 또는 HH:MM:SS를 사용하세요.",
     "val_err_end_time": "유효하지 않은 종료 시간 형식입니다. MM:SS 또는 HH:MM:SS를 사용하세요.",
@@ -238,7 +222,6 @@
     "err_crop_y_out": "{} Y ({})가 비디오 높이 ({})를 벗어났습니다.",
     "err_crop_w_out": "{}가 범위를 벗어났습니다 (X+W > 너비).",
     "err_crop_h_out": "{}가 범위를 벗어났습니다 (Y+H > 높이).",
-
     "title_duplicate": "중복",
     "msg_duplicate_queue": "'{}'에 대한 작업이 이미 대기열에 있습니다.\n\n출력 경로를 변경하거나 대기열에서 작업을 삭제하세요.",
     "msg_duplicate_queue_running": "'{}'에 대한 작업이 현재 활성화되어 있습니다 (상태: {}).\n\n출력 경로를 변경하거나 완료될 때까지 기다려주세요.",
@@ -246,7 +229,6 @@
     "popup_duplicate_msg": "이 출력 파일에 대한 작업이 이미 존재합니다 (상태: {}).\n\n현재 설정으로 업데이트/다시 시작하시겠습니까?",
     "popup_cannot_edit_running": "현재 {} 상태인 작업은 편집할 수 없습니다.\n먼저 프로세스를 중지하거나 취소하세요.",
     "popup_cannot_remove_running": "현재 실행 중이거나 일시 정지된 작업은 삭제할 수 없습니다.\n먼저 프로세스를 중지하거나 취소하세요.",
-
     "title_progress": "진행 상황",
     "msg_scanning_init": "스캔 초기화 중...",
     "msg_scanning_progress": "파일 {} / {} 스캔 중...",
@@ -255,7 +237,6 @@
     "title_batch_report": "일괄 처리 보고서",
     "msg_batch_report_summary": "{}개 비디오 추가됨.\n\n{}개 비디오 건너뜀:\n",
     "msg_and_others": "...및 기타.",
-
     "lbl_when_ready": "완료 시:",
     "action_none": "아무것도 안 함",
     "action_sleep": "절전",
@@ -268,11 +249,30 @@
     "lbl_action_countdown": "시스템이 {} 초 후에 '{}' 작업을 수행합니다.",
     "btn_proceed": "지금 진행",
     "log_action_cancelled": "사용자가 완료 후 작업을 취소했습니다.",
-
     "status_pending": "대기 중",
     "status_processing": "처리 중",
     "status_completed": "완료됨",
     "status_cancelled_queue": "취소됨",
     "status_error": "오류",
-    "status_paused": "일시 중지됨"
+    "status_paused": "일시 중지됨",
+    "lbl_det_model": "텍스트 검출 모델 (DET):",
+    "tip_det_model": "PaddleOCR 텍스트 검출 모델을 선택합니다.\n표준: 빠른 경량 모델.\n서버: 높은 정확도, 느린 속도.\nManga (PP-OCRv6_manga): 만화/애니메이션 텍스트 최적화.",
+    "lbl_rec_model": "텍스트 인식 모델 (REC):",
+    "tip_rec_model": "PaddleOCR 텍스트 인식 모델을 선택합니다.\n표준: 빠른 경량 모델.\n서버: 높은 정확도, 느린 속도.\nManga (PP-OCRv6_manga): 일본어/중국어 만화 및 애니메이션 최적화.\nHayai requires horizontal Japanese and Manga or Server DET. Paddle confidence and angle classification do not apply.",
+    "model_mode_standard": "표준 (Mobile/Small)",
+    "model_mode_server": "서버 (고정밀)",
+    "model_mode_manga": "Manga (PP-OCRv6_manga)",
+    "model_mode_hayai": "Hayai v2.7 (JA)",
+    "chk_save_ocr_logs": "OCR 진단 로그 저장",
+    "tip_save_ocr_logs": "OCR 실행의 진단 로그를 출력 디렉터리에 저장합니다.\n자동 보관 정책에 따라 완료된 최근 3개 실행만 유지되고 이전 기록은 정리됩니다.",
+    "lbl_log_level": "진단 로그 수준:",
+    "tip_log_level": "기본: 이미지 없이 실행 메타데이터, 자막 결과 및 JSONL 진단 로그만 저장합니다.\n향상: 감지/인식 이미지 및 프레임별 진단 데이터도 저장하므로 디스크 공간을 더 많이 사용합니다.\nPaddleOCR: 인식 결과가 표시된 이미지. Hayai: 줄별 이미지와 인식 기록. Google Lens: 검출 이미지만 저장.\n자동 보관 정책으로 완료된 최근 3개 실행만 유지됩니다.",
+    "log_level_basic": "기본",
+    "log_level_enhanced": "향상",
+    "lbl_log_retention_note": "(완료된 최근 3개 실행 유지)",
+    "tip_log_retention_note": "자동 보관 정책에 따라 완료된 최근 3개 OCR 실행만 유지되며 이전 실행은 자동으로 삭제됩니다.",
+    "lbl_ocr_logs_dir": "OCR 로그 출력 디렉터리:",
+    "tip_ocr_logs_dir": "OCR 진단 로그가 저장되는 루트 폴더입니다.\n완료된 최근 3개 실행만 자동으로 유지됩니다. \"OCR 진단 로그 저장\"을 켜야 활성화됩니다.",
+    "btn_open_folder": "열기",
+    "error_log_dir_not_found": "로그 디렉터리가 아직 존재하지 않습니다:\n{}"
 }

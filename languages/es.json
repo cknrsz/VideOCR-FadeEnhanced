@@ -3,7 +3,6 @@
     "tab_batch": "Cola",
     "tab_advanced": "Configuración avanzada",
     "tab_about": "Acerca de",
-
     "lbl_source": "Fuente:",
     "lbl_output_srt": "Salida SRT:",
     "lbl_ocr_engine": "Motor OCR:",
@@ -33,14 +32,13 @@
     "lbl_log": "Registro:",
     "video_file_types": "Archivos de video",
     "all_file_types": "Todos los archivos",
-
     "lbl_ocr_settings": "Configuración OCR:",
     "lbl_time_start": "Hora de inicio (ej.: 0:00 o 1:23:45):",
     "tip_time_start": "Especifique la hora de inicio para comenzar el procesamiento.",
     "lbl_time_end": "Hora de fin (ej.: 0:10 o 2:34:56):",
     "tip_time_end": "Especifique la hora de fin para detener el procesamiento.",
     "lbl_conf_threshold": "Umbral de confianza (0-100):",
-    "tip_conf_threshold": "Puntaje mínimo de confianza para el texto detectado (solo PaddleOCR).",
+    "tip_conf_threshold": "Puntaje mínimo de confianza para el texto detectado (solo PaddleOCR).\nHayai requires horizontal Japanese and Manga or Server DET. Paddle confidence and angle classification do not apply.",
     "lbl_sim_threshold": "Umbral de similitud (0-100):",
     "tip_sim_threshold": "Umbral para combinar líneas de texto basadas en similitud de contenido.",
     "lbl_merge_gap": "Máx. intervalo (segundos):",
@@ -87,10 +85,10 @@
     "chk_server_model": "Usar modelo de servidor",
     "tip_server_model": "Habilita el modelo de servidor con mayores capacidades de OCR.\nPuede ofrecer mejores resultados pero requiere más potencia de cómputo.\nSe recomienda GPU al usar este modo.",
     "chk_save_ocr_images": "Guardar imágenes OCR (Detección/OCR)",
-    "tip_save_ocr_images": "Guarda en el disco las imágenes usadas para la detección y el OCR,\nanotadas con los cuadros/texto detectados. Las imágenes del paso OCR solo\nse guardan para PaddleOCR; aún no compatible con Google Lens.",
+    "tip_save_ocr_images": "PaddleOCR: imágenes de reconocimiento anotadas. Hayai: recortes de líneas y registros de reconocimiento. Google Lens: solo imágenes de detección.",
     "lbl_ocr_images_dir": "Directorio de salida de imágenes OCR:",
     "tip_ocr_images_dir": "Carpeta donde se colocarán las imágenes OCR guardadas.\nSe desactiva a menos que esté habilitado \"Guardar imágenes OCR\".",
-    "lbl_videocr_settings": "Configuración de VideOCR:",
+    "lbl_videocr_settings": "Configuración de VideOCR-FadeEnhanced:",
     "lbl_ui_lang": "Idioma de la interfaz:",
     "tip_ui_lang": "Cambiar el idioma de visualización de la aplicación.",
     "lbl_gui_scaling": "Escala de la Interfaz:",
@@ -111,8 +109,7 @@
     "chk_prevent_sleep": "Evitar suspensión del sistema",
     "tip_prevent_sleep": "Si está marcado, se evitará que la computadora entre en suspensión durante el procesamiento.",
     "chk_check_updates": "Buscar actualizaciones al iniciar",
-    "tip_check_updates": "Buscar automáticamente nuevas versiones de VideOCR al iniciar la aplicación.",
-    
+    "tip_check_updates": "Buscar automáticamente nuevas versiones de VideOCR-FadeEnhanced al iniciar la aplicación.",
     "btn_reset_to_defaults": "Restablecer valores predeterminados",
     "btn_info": "Información",
     "menu_reset_default": "Restablecer valor predeterminado",
@@ -120,12 +117,10 @@
     "msg_reset_settings": "Esto restablecerá todos los ajustes de esta sección a sus valores predeterminados.\n¿Desea continuar?",
     "reset_info": "Restablecer valores predeterminados",
     "reset_message": "«Restablecer valores predeterminados» restaura todos los ajustes de esta sección a su valor predeterminado.\n\nTambién puede hacer clic derecho en cualquier ajuste individual de arriba para restablecer solo ese ajuste a su valor predeterminado.",
-
     "menu_copy_command": "Copiar comando",
     "tip_copy_command": "Haga clic derecho para copiar el comando CLI equivalente sin ejecutarlo.",
     "error_no_video_for_copy": "\nSeleccione primero un vídeo para generar su comando.\n",
     "msg_command_copied": "Comando copiado al portapapeles.\n",
-
     "btn_browse": "Abrir archivo...",
     "btn_browse_folder": "Abrir carpeta...",
     "btn_save_as": "Guardar como...",
@@ -136,7 +131,6 @@
     "btn_add_all_to_queue": "Añadir todo a la cola",
     "btn_pause": "Pausar",
     "btn_resume": "Reanudar",
-
     "lbl_queue_title": "Cola",
     "col_video_file": "Archivo de video",
     "col_output_file": "Archivo de salida",
@@ -147,34 +141,29 @@
     "btn_edit": "Editar",
     "btn_remove": "Eliminar",
     "btn_clear_queue": "Vaciar cola",
-
     "tip_batch_up": "Mover el trabajo seleccionado hacia arriba",
     "tip_batch_down": "Mover el trabajo seleccionado hacia abajo",
     "tip_batch_reset": "Restablecer un trabajo cancelado",
     "tip_batch_edit": "Enviar el trabajo a la ventana principal para editar",
     "tip_batch_remove": "Eliminar el trabajo seleccionado de la cola",
     "tip_batch_clear": "Vaciar la cola actual",
-
     "lbl_about_version": "Versión: {version}",
     "lbl_get_newest": "Obtén la versión más reciente aquí:",
     "lbl_bug_report": "¿Encontraste un error o tienes una sugerencia? Abre un informe en:",
-
     "update_title": "Actualización disponible",
-    "update_available_1": "¡Nueva versión de VideOCR ({}) disponible!",
+    "update_available_1": "¡Nueva versión de VideOCR-FadeEnhanced ({}) disponible!",
     "update_available_2": "Actualmente estás usando la versión {}.",
     "update_available_3": "Haz clic en el enlace de abajo para visitar la página de descarga:",
     "update_title_uptodate": "Actualizado",
-    "update_msg_uptodate": "Estás usando la versión más reciente de VideOCR.",
+    "update_no_release": "Actualmente no hay versiones públicas disponibles.",
+    "update_msg_uptodate": "Estás usando la versión más reciente de VideOCR-FadeEnhanced.",
     "update_title_error": "Error",
     "update_msg_error": "No se pudo comprobar si hay actualizaciones.\nPor favor verifica tu conexión a internet.",
-
     "btn_yes": "Sí",
     "btn_no": "No",
-
     "save_as_title": "Guardar como",
     "save_as_filter_name": "Subtítulo SubRip",
     "save_as_all_files": "Todos los archivos",
-
     "status_starting": "Iniciando extracción de subtítulos...\n",
     "status_success": "¡Archivo de subtítulos generado con éxito!\n",
     "status_cancelling": "\nCancelando proceso...\n",
@@ -186,12 +175,10 @@
     "batch_finished_count": "Lote finalizado: {} archivos procesados.",
     "status_queue_cancelled": "Cola cancelada",
     "status_queue_finished": "Cola finalizada",
-
     "lbl_step": "Paso",
     "progress_step1_action": "Procesando video...",
     "progress_step2_action": "Realizando detección de texto en la imagen {current} de {total} ({percent}%)",
     "progress_step3_action": "Realizando OCR en la imagen {current} de {total} ({percent}%)",
-
     "cli_info_pass": "Ejecutando pasada solo de detección de texto en {} fotograma(s) filtrado(s) unido(s) en {} cuadrícula(s) de imágenes...",
     "cli_filtered": "Se filtraron {} fotograma(s) redundante(s) mediante detección de texto y análisis SSIM de caja ajustada.",
     "cli_analyzing": "Analizando el fotograma {} de {}",
@@ -202,9 +189,7 @@
     "log_reached_end": "Tiempo de finalización alcanzado. Deteniendo.",
     "cli_note_lens_no_rec_images": "Nota: Google Lens aún no admite el guardado de imágenes de OCR; solo se guardarán las imágenes de detección.",
     "unknown": "desconocido",
-
     "eta_step": "ETA Paso",
-
     "fatal_error_header": "--- ERROR FATAL ---",
     "fatal_error_reason_1": "Tu sistema no cumple con los requisitos de hardware.",
     "fatal_error_reason_2": "Razón:",
@@ -225,7 +210,6 @@
     "error_no_process_to_cancel": "\nNo hay ningún proceso en ejecución para cancelar.\n",
     "title_error": "Error",
     "error_video_not_found": "Archivo de video no encontrado:\n{}",
-
     "val_err_header": "Errores de validación:\n",
     "val_err_start_time": "Formato de hora de inicio inválido. Usa MM:SS o HH:MM:SS.",
     "val_err_end_time": "Formato de hora de fin inválido. Usa MM:SS o HH:MM:SS.",
@@ -238,7 +222,6 @@
     "err_crop_y_out": "{} Y ({}) está fuera de la altura del video ({}).",
     "err_crop_w_out": "{} se extiende fuera de los límites (X+A > Ancho).",
     "err_crop_h_out": "{} se extiende fuera de los límites (Y+A > Altura).",
-
     "title_duplicate": "Duplicado",
     "msg_duplicate_queue": "Ya existe un trabajo para '{}' en la cola.\n\nPor favor cambie la ruta de salida o elimine el trabajo de la cola.",
     "msg_duplicate_queue_running": "Ya hay un trabajo activo para '{}' (Estado: {}).\n\nPor favor cambie la ruta de salida o espere a que termine.",
@@ -246,7 +229,6 @@
     "popup_duplicate_msg": "Ya existe un trabajo para este archivo de salida (Estado: {}).\n\n¿Desea actualizarlo/reiniciarlo con la configuración actual?",
     "popup_cannot_edit_running": "Un trabajo que actualmente está {} no se puede editar.\nPor favor detenga o cancele el proceso primero.",
     "popup_cannot_remove_running": "El trabajo en ejecución o pausado no se puede eliminar.\nPor favor detenga o cancele el proceso primero.",
-
     "title_progress": "Progreso",
     "msg_scanning_init": "Inicializando escaneo...",
     "msg_scanning_progress": "Escaneando archivo {} de {}...",
@@ -255,7 +237,6 @@
     "title_batch_report": "Informe del lote",
     "msg_batch_report_summary": "Se añadieron {} videos.\n\nSe omitieron {} video(s):\n",
     "msg_and_others": "...y otros.",
-
     "lbl_when_ready": "Al finalizar:",
     "action_none": "No hacer nada",
     "action_sleep": "Suspender",
@@ -268,11 +249,30 @@
     "lbl_action_countdown": "El sistema ejecutará '{}' en {} segundos.",
     "btn_proceed": "Proceder ahora",
     "log_action_cancelled": "Acción posterior a la finalización cancelada por el usuario.",
-
     "status_pending": "Pendiente",
     "status_processing": "Procesando",
     "status_completed": "Completado",
     "status_cancelled_queue": "Cancelado",
     "status_error": "Error",
-    "status_paused": "Pausado"
+    "status_paused": "Pausado",
+    "lbl_det_model": "Modelo de detección (DET):",
+    "tip_det_model": "Seleccione el modelo de detección de texto de PaddleOCR.\nEstándar: modelo rápido.\nServidor: mayor precisión, más lento.\nManga (PP-OCRv6_manga): optimizado para texto de manga/anime.",
+    "lbl_rec_model": "Modelo de reconocimiento (REC):",
+    "tip_rec_model": "Seleccione el modelo de reconocimiento de texto de PaddleOCR.\nEstándar: modelo rápido.\nServidor: mayor precisión, más lento.\nManga (PP-OCRv6_manga): optimizado para manga y anime en japonés/chino.\nHayai requires horizontal Japanese and Manga or Server DET. Paddle confidence and angle classification do not apply.",
+    "model_mode_standard": "Estándar (Mobile/Small)",
+    "model_mode_server": "Servidor (Alta precisión)",
+    "model_mode_manga": "Manga (PP-OCRv6_manga)",
+    "model_mode_hayai": "Hayai v2.7 (JA)",
+    "chk_save_ocr_logs": "Guardar registros de diagnóstico OCR",
+    "tip_save_ocr_logs": "Guarda los registros de diagnóstico de las ejecuciones de OCR en el directorio de salida.\nLa retención automática conserva solo las últimas 3 ejecuciones finalizadas y elimina las anteriores.",
+    "lbl_log_level": "Nivel de registro de diagnóstico:",
+    "tip_log_level": "Básico: guarda metadatos, subtítulos y registros JSONL de diagnóstico sin imágenes.\nMejorado: también guarda imágenes de detección/reconocimiento y datos por fotograma, por lo que ocupa más espacio en disco.\nPaddleOCR: imágenes de reconocimiento anotadas. Hayai: recortes de líneas y registros de reconocimiento. Google Lens: solo imágenes de detección.\nLa retención automática conserva solo las últimas 3 ejecuciones finalizadas.",
+    "log_level_basic": "Básico",
+    "log_level_enhanced": "Mejorado",
+    "lbl_log_retention_note": "(Conserva las últimas 3 ejecuciones finalizadas)",
+    "tip_log_retention_note": "La retención automática conserva solo las últimas 3 ejecuciones de OCR finalizadas y elimina las más antiguas automáticamente.",
+    "lbl_ocr_logs_dir": "Directorio de salida de registros OCR:",
+    "tip_ocr_logs_dir": "Carpeta raíz donde se guardan los registros de diagnóstico OCR.\nConserva automáticamente solo las últimas 3 ejecuciones finalizadas. Deshabilitado a menos que se active \"Guardar registros de diagnóstico OCR\".",
+    "btn_open_folder": "Abrir",
+    "error_log_dir_not_found": "El directorio de registros aún no existe:\n{}"
 }
