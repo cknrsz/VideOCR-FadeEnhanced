@@ -185,6 +185,9 @@
     "cli_starting_lens": "جاري بدء Google Lens CLI...",
     "lbl_frame": "إطار",
     "cli_starting_paddleocr": "بدء PaddleOCR...",
+    "cli_exporting_hayai_crops": "جاري تصدير قصاصات سطور Hayai: {} / {}",
+    "cli_starting_hayai": "جاري بدء تشغيل Hayai (التحقق من النموذج وتحميله)...",
+    "cli_planning_hayai_batches": "جاري تخطيط دفعات Hayai OCR لعدد {} صورة...",
     "cli_generating_subs": "إنشاء الترجمات...",
     "log_reached_end": "تم الوصول إلى وقت النهاية. جاري الإيقاف.",
     "cli_note_lens_no_rec_images": "ملاحظة: لا يدعم Google Lens حفظ صور OCR حتى الآن؛ سيتم حفظ صور الكشف فقط.",
@@ -274,5 +277,9 @@
     "lbl_ocr_logs_dir": "مجلد إخراج سجلات OCR:",
     "tip_ocr_logs_dir": "المجلد الجذري الذي تُحفظ فيه سجلات تشخيص OCR.\nيحتفظ تلقائيًا بآخر 3 عمليات مكتملة فقط. مُعطل ما لم يكن \"حفظ سجلات تشخيص OCR\" مُفعلاً.",
     "btn_open_folder": "فتح",
-    "error_log_dir_not_found": "مجلد السجلات غير موجود بعد:\n{}"
+    "error_log_dir_not_found": "مجلد السجلات غير موجود بعد:\n{}",
+    "chk_use_ml_boundary": "استخدام تحسين الحدود بالتعلم الآلي (1D-CNN)",
+    "tip_use_ml_boundary": "مُفعّل افتراضياً عند تفعيل استعادة حدود الترجمة. يستخدم نموذج 1D-CNN المدمج لتحسين التوقيت.",
+    "chk_ass_review_hints": "تمييز تنبيهات مراجعة التوقيت في عمود Effect (ASS فقط)",
+    "tip_ass_review_hints": "اختر تنسيق ASS وفعّل استعادة الحدود لتمييز الأسطر المشكوك فيها في عمود Effect للمراجعة."
 }

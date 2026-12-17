@@ -211,7 +211,7 @@ DEFAULT_CONF_THRESHOLD = 75
 DEFAULT_SIM_THRESHOLD = 80
 DEFAULT_MAX_MERGE_GAP = 0.2
 DEFAULT_MIN_SUBTITLE_DURATION = 0
-DEFAULT_SSIM_THRESHOLD = 94
+DEFAULT_SSIM_THRESHOLD = 90
 DEFAULT_BLOCK_SIZE = 8
 DEFAULT_MAE_THRESHOLD = 2.5
 FRAME_CHANGE_METHOD_LABELS = {'ssim': 'SSIM', 'block_mae': 'Block MAE'}
@@ -221,7 +221,7 @@ FRAME_CHANGE_NUMERIC_SETTINGS = {
     '--mae_threshold': (float, 0, 255, str(DEFAULT_MAE_THRESHOLD)),
 }
 DEFAULT_OCR_IMAGE_MAX_WIDTH = 1500
-DEFAULT_FRAMES_TO_SKIP = 0
+DEFAULT_FRAMES_TO_SKIP = 1
 DEFAULT_FRAME_CHANGE_METHOD = 'block_mae'
 DEFAULT_OCR_IMAGES_DIR = diagnostic_dir(APP_DIR)
 DEFAULT_OCR_LOGS_DIR = DEFAULT_OCR_IMAGES_DIR
@@ -619,7 +619,9 @@ def update_gui_text(window: sg.Window, is_paused: bool = False) -> None:
         '-LBL-FRAME-CHANGE-METHOD-': {'text': 'lbl_frame_change_method'},
         '-LBL-SUBTITLE-FORMAT-': {'text': 'lbl_subtitle_format'},
         '--refine_subtitle_tracks': {'text': 'chk_refine_subtitle_tracks'},
+        '--use_ml_boundary': {'text': 'chk_use_ml_boundary', 'tooltip': 'tip_use_ml_boundary'},
         '--restore_fade_animation': {'text': 'chk_restore_fade_animation', 'tooltip': 'tip_restore_fade_animation'},
+        '--ass_review_hints': {'text': 'chk_ass_review_hints', 'tooltip': 'tip_ass_review_hints'},
         '-LBL-SSIM-': {'text': 'lbl_ssim', 'tooltip': 'tip_ssim'},
         '--ssim_threshold': {'tooltip': 'tip_ssim'},
         '-LBL-BLOCK-SIZE-': {'text': 'lbl_block_size', 'tooltip': 'tip_block_size'},
@@ -1314,7 +1316,9 @@ def get_default_settings() -> dict[str, Any]:
     'frame_change_method': DEFAULT_FRAME_CHANGE_METHOD,
     '--subtitle_format': 'srt',
     '--refine_subtitle_tracks': False,
+    '--use_ml_boundary': True,
     '--restore_fade_animation': False,
+    '--ass_review_hints': False,
     **{key: spec[3] for key, spec in FRAME_CHANGE_NUMERIC_SETTINGS.items()},
     '--ocr_image_max_width': str(DEFAULT_OCR_IMAGE_MAX_WIDTH),
     '--disable_stitching': False,
@@ -1351,7 +1355,7 @@ OCR_SETTINGS_RESET_KEYS = [
     '-LANG_COMBO-', '-SUBTITLE_POS_COMBO-',
     '--time_start', '--time_end', '--conf_threshold', '--sim_threshold', '--max_merge_gap',
     '--brightness_threshold', 'frame_change_method', *FRAME_CHANGE_NUMERIC_SETTINGS,
-    '--subtitle_format', '--refine_subtitle_tracks', '--restore_fade_animation',
+    '--subtitle_format', '--refine_subtitle_tracks', '--use_ml_boundary', '--restore_fade_animation', '--ass_review_hints',
     '--ocr_image_max_width', '--disable_stitching',
     '--frames_to_skip', '--min_subtitle_duration', '--use_gpu', '--use_fullframe', '--use_dual_zone',
     'enable_subtitle_alignment', '--subtitle_alignment', '--subtitle_alignment2', '--use_angle_cls',
@@ -1455,12 +1459,21 @@ def update_frame_change_controls(window: sg.Window) -> None:
 
 
 def update_fade_controls(window: sg.Window) -> None:
-    enabled = window['--subtitle_format'].get() == 'ass' and window['--refine_subtitle_tracks'].get()
+    refine_on = bool(window['--refine_subtitle_tracks'].get())
+    ass_enabled = window['--subtitle_format'].get() == 'ass' and refine_on
     control = window['--restore_fade_animation']
-    if enabled:
+    if ass_enabled:
         control.update(disabled=False)
     else:
         control.update(value=False, disabled=True)
+    if '--use_ml_boundary' in window.AllKeysDict:
+        window['--use_ml_boundary'].update(disabled=not refine_on)
+    if '--ass_review_hints' in window.AllKeysDict:
+        hint_ctrl = window['--ass_review_hints']
+        if ass_enabled:
+            hint_ctrl.update(disabled=False)
+        else:
+            hint_ctrl.update(value=False, disabled=True)
 
 
 def change_output_format(window: sg.Window, values: dict[str, Any]) -> None:
@@ -1611,6 +1624,10 @@ def save_settings(window: sg.Window, values: dict[str, Any]) -> None:
         settings_to_save['--subtitle_format'] == 'ass' and settings_to_save['--refine_subtitle_tracks']
         and settings_to_save['--restore_fade_animation']
     )
+    settings_to_save['--ass_review_hints'] = (
+        settings_to_save['--subtitle_format'] == 'ass' and settings_to_save['--refine_subtitle_tracks']
+        and settings_to_save['--ass_review_hints']
+    )
     settings_to_save['frame_change_method'] = frame_change_method_from_label(values.get('frame_change_method', 'SSIM'))
     for key, spec in FRAME_CHANGE_NUMERIC_SETTINGS.items():
         value = str(settings_to_save[key]).strip() or spec[3]
@@ -1747,7 +1764,9 @@ def load_settings(window: sg.Window) -> None:
                     ('--brightness_threshold', 'input'),
                     ('--subtitle_format', 'subtitle_format'),
                     ('--refine_subtitle_tracks', 'checkbox'),
+                    ('--use_ml_boundary', 'checkbox'),
                     ('--restore_fade_animation', 'checkbox'),
+                    ('--ass_review_hints', 'checkbox'),
                     ('--ocr_image_max_width', 'input'),
                     ('--disable_stitching', 'checkbox'),
                     ('--frames_to_skip', 'input'),
@@ -2362,7 +2381,7 @@ def get_processing_args(values: dict[str, Any], window: sg.Window) -> tuple[dict
     for key in values:
         if key in FRAME_CHANGE_NUMERIC_SETTINGS and key not in frame_change_params:
             continue
-        if key.startswith('--') and key not in ['--keyboard_seek_step', '--default_output_dir', '--save_in_video_dir', '--send_notification', '--save_crop_box', '--check_for_updates', '--language', '--use_dual_zone', '--subtitle_alignment', '--subtitle_alignment2', '--det_model', '--rec_model', '--save_ocr_logs', '--log_level', '--log_dir', '--save_ocr_images', '--ocr_images_output_dir']:
+        if key.startswith('--') and key not in ['--keyboard_seek_step', '--default_output_dir', '--save_in_video_dir', '--send_notification', '--save_crop_box', '--check_for_updates', '--language', '--use_dual_zone', '--subtitle_alignment', '--subtitle_alignment2', '--det_model', '--rec_model', '--save_ocr_logs', '--log_level', '--log_dir', '--save_ocr_images', '--ocr_images_output_dir', '--use_ml_boundary']:
             stripped_key = key.lstrip('-')
             value = values.get(key)
             if isinstance(value, bool):
@@ -2429,8 +2448,12 @@ def get_processing_args(values: dict[str, Any], window: sg.Window) -> tuple[dict
     args['output'] = str(out_path)
     if not (args.get('refine_subtitle_tracks') and args.get('subtitle_format') == 'ass'):
         args.pop('restore_fade_animation', None)
-    if not args.get('refine_subtitle_tracks'):
+        args.pop('ass_review_hints', None)
+    if args.get('refine_subtitle_tracks'):
+        args['boundary_model'] = 'active' if values.get('--use_ml_boundary', True) else 'off'
+    else:
         args.pop('refine_subtitle_tracks', None)
+        args.pop('boundary_model', None)
     if args.get('subtitle_format') == 'srt' and not str(out_path).lower().endswith('.ass'):
         args.pop('subtitle_format')
 
@@ -2490,11 +2513,15 @@ def run_videocr(args_dict: dict[str, Any], window: sg.Window) -> bool:
     STEP1_PROGRESS_PATTERN = re.compile(r"Step (\d+)/\d+: Processing video\.\.\. Current: ([\d:]+) / ([\d:]+|Unknown), Frame: (\d+)")
     STEP_IMAGE_PROGRESS_PATTERN = re.compile(r"Step (\d+)/\d+: Performing (?:Text-Detection|OCR) on image (\d+) of (\d+)")
     REPACKING_PATTERN = re.compile(r"Analyzing frame (\d+) of (\d+)")
+    HAYAI_EXPORT_PATTERN = re.compile(r"Exporting Hayai line crops: (\d+) of (\d+)")
+    STARTING_HAYAI_PATTERN = re.compile(r"Starting Hayai \(verifying and loading model\)\.\.\.")
+    PLANNING_HAYAI_PATTERN = re.compile(r"Planning Hayai OCR batches for (\d+) image\(s\)\.\.\.")
     STARTING_PADDLEOCR_PATTERN = re.compile(r"Starting PaddleOCR\.\.\.")
     STARTING_LENS_PATTERN = re.compile(r"Starting Google Lens CLI\.\.\.")
     INFO_PASS_PATTERN = re.compile(r"Running Text-Detection-Only pass on (\d+) filtered frame\(s\) stitched into (\d+) image grid\(s\)\.\.\.")
     FILTERED_PATTERN = re.compile(r"Filtered out (\d+) redundant frame\(s\) via Text-Detection and tight-box SSIM analysis\.")
     GENERATING_SUBTITLES_PATTERN = re.compile(r"Generating subtitles\.\.\.")
+    REFINING_SUBTITLES_PATTERN = re.compile(r"Refining subtitles \(([^)]+)\): (\d+(?:\.\d+)?)%")
     REACHED_END_TIME_PATTERN = re.compile(r"Reached end time\. Stopping\.")
     LENS_NO_REC_IMAGES_PATTERN = re.compile(r"Note: Google Lens doesn't support saving recognition images yet; only detection images will be saved\.")
 
@@ -2502,6 +2529,12 @@ def run_videocr(args_dict: dict[str, Any], window: sg.Window) -> bool:
     last_reported_percentage_step2 = -1.0
     last_reported_percentage_step3 = -1.0
     last_repacking_pct = -1.0
+    last_hayai_export_pct = -1.0
+    refining_start_time: float | None = None
+    refining_start_pct = 0.0
+    last_refining_log_step = -1
+    last_refining_taskbar_val = -1
+    last_refining_eta = ""
 
     expecting_log_path = False
     process_error_message = ""
@@ -2639,6 +2672,19 @@ def run_videocr(args_dict: dict[str, Any], window: sg.Window) -> bool:
                             gui_queue.put(('-PROGRESS-SMOOTH-', {'text': msg, 'percent': None}))
                             last_repacking_pct = pct
                     continue
+                hayai_export_match = HAYAI_EXPORT_PATTERN.search(line)
+                if hayai_export_match:
+                    curr_crop = int(hayai_export_match.group(1))
+                    tot_crop = int(hayai_export_match.group(2))
+                    if tot_crop > 0:
+                        pct = (curr_crop / tot_crop) * 100
+                        raw_msg = LANG.get('cli_exporting_hayai_crops', "Exporting Hayai line crops: {} / {}")
+                        msg = f"{raw_msg.format(curr_crop, tot_crop)} ({int(pct)}%)"
+                        gui_queue.put(('-PROGRESS-SMOOTH-', {'text': msg, 'percent': None}))
+                        if last_hayai_export_pct < 0 or pct >= last_hayai_export_pct + 20.0 or (curr_crop == tot_crop and last_hayai_export_pct < 100.0):
+                            gui_queue.put(('-VIDEOCR_OUTPUT-', msg + "\n"))
+                            last_hayai_export_pct = pct
+                    continue
 
                 if REACHED_END_TIME_PATTERN.search(line):
                     gui_queue.put(('-VIDEOCR_OUTPUT-', LANG.get('log_reached_end', line) + '\n'))
@@ -2656,9 +2702,62 @@ def run_videocr(args_dict: dict[str, Any], window: sg.Window) -> bool:
                     gui_queue.put(('-VIDEOCR_OUTPUT-', LANG.get('cli_starting_lens', line) + '\n'))
                     gui_queue.put(('-PROGRESS-SMOOTH-', {'text': LANG.get('cli_starting_lens', line), 'percent': None}))
                     continue
+                if STARTING_HAYAI_PATTERN.search(line):
+                    msg = LANG.get('cli_starting_hayai', "Starting Hayai (verifying and loading model)...")
+                    gui_queue.put(('-VIDEOCR_OUTPUT-', msg + '\n'))
+                    gui_queue.put(('-PROGRESS-SMOOTH-', {'text': msg, 'percent': None}))
+                    continue
+                planning_hayai_match = PLANNING_HAYAI_PATTERN.search(line)
+                if planning_hayai_match:
+                    images_count = planning_hayai_match.group(1)
+                    raw_msg = LANG.get('cli_planning_hayai_batches', "Planning Hayai OCR batches for {} image(s)...")
+                    msg = raw_msg.format(images_count)
+                    gui_queue.put(('-VIDEOCR_OUTPUT-', msg + '\n'))
+                    gui_queue.put(('-PROGRESS-SMOOTH-', {'text': msg, 'percent': None}))
+                    continue
                 if GENERATING_SUBTITLES_PATTERN.search(line):
                     gui_queue.put(('-VIDEOCR_OUTPUT-', LANG.get('cli_generating_subs', line) + '\n'))
-                    gui_queue.put(('-PROGRESS-SMOOTH-', {'text': LANG.get('cli_generating_subs', line), 'percent': None}))
+                    gui_queue.put(('-PROGRESS-SMOOTH-', {'text': LANG.get('cli_generating_subs', line), 'percent': 0.0}))
+                    continue
+                refine_match = REFINING_SUBTITLES_PATTERN.search(line)
+                if refine_match:
+                    stage = refine_match.group(1)
+                    pct = float(refine_match.group(2))
+                    stage_labels = {
+                        'anchors': LANG.get('cli_refining_anchors', "Building subtitle anchors..."),
+                        'scanning': LANG.get('cli_refining_scanning', "Scanning fade boundaries..."),
+                        'merging': LANG.get('cli_refining_merging', "Merging & resolving subtitle tracks..."),
+                        'visibility': LANG.get('cli_refining_visibility', "Analyzing visibility & reviewing boundaries..."),
+                        'exporting': LANG.get('cli_refining_exporting', "Finalizing subtitles..."),
+                    }
+                    stage_label = stage_labels.get(stage, LANG.get('cli_generating_subs', "Generating subtitles..."))
+                    now = time.time()
+                    if refining_start_time is None:
+                        refining_start_time = now
+                        refining_start_pct = pct
+                    eta_str = last_refining_eta
+                    elapsed = now - refining_start_time
+                    pct_done = pct - refining_start_pct
+                    if pct_done > 0 and elapsed > 0 and pct < 100.0:
+                        remaining = (100.0 - pct) / (pct_done / elapsed)
+                        eta_prefix = LANG.get('eta_refining', 'ETA Refining')
+                        eta_str = f"{eta_prefix}: {format_seconds(remaining)}"
+                        last_refining_eta = eta_str
+                    elif pct >= 100.0:
+                        eta_str = ""
+                    gui_queue.put(('-PROGRESS-SMOOTH-', {
+                        'text': f"{stage_label} ({pct:.1f}%)",
+                        'percent': pct,
+                        'eta': eta_str,
+                    }))
+                    log_step = int(pct) // 20
+                    if last_refining_log_step < 0 or log_step > last_refining_log_step or (pct >= 100.0 and last_refining_log_step < 5):
+                        gui_queue.put(('-VIDEOCR_OUTPUT-', f"{stage_label} ({int(pct)}%)\n"))
+                        last_refining_log_step = 5 if pct >= 100.0 else log_step
+                    tb_val = max(1, int(pct))
+                    if last_refining_taskbar_val != tb_val:
+                        gui_queue.put(('-TASKBAR_STATE_UPDATE-', {'state': 'normal', 'progress': tb_val}))
+                        last_refining_taskbar_val = tb_val
                     continue
 
         exit_code = process.wait()
@@ -3107,8 +3206,12 @@ tab2_content = [
               enable_events=True, right_click_menu=make_reset_menu('--subtitle_format'))],
     [sg.Checkbox("Recover subtitle boundaries (fades and missed frames)", default=False, key='--refine_subtitle_tracks',
                  enable_events=True, right_click_menu=make_reset_menu('--refine_subtitle_tracks'))],
+    [sg.Checkbox("Use ML boundary refinement (1D-CNN)", default=True, key='--use_ml_boundary', disabled=True,
+                 enable_events=True, right_click_menu=make_reset_menu('--use_ml_boundary'))],
     [sg.Checkbox("Restore fade animation (ASS only)", default=False, key='--restore_fade_animation', disabled=True,
                  enable_events=True, right_click_menu=make_reset_menu('--restore_fade_animation'))],
+    [sg.Checkbox("Mark timeline review hints in ASS Effect column (ASS only)", default=False, key='--ass_review_hints', disabled=True,
+                 enable_events=True, right_click_menu=make_reset_menu('--ass_review_hints'))],
     [sg.Text("Max OCR Image Width (pixel):", size=(38, 1), key='-LBL-OCR_WIDTH-'),
      sg.Input(DEFAULT_OCR_IMAGE_MAX_WIDTH, key="--ocr_image_max_width", size=(10, 1), enable_events=True, right_click_menu=make_reset_menu("--ocr_image_max_width"))],
     [sg.Checkbox("Disable Frame Stitching", default=False, key="--disable_stitching", enable_events=True, right_click_menu=make_reset_menu("--disable_stitching"))],
@@ -3593,7 +3696,7 @@ KEYS_TO_AUTOSAVE = [
     '--brightness_threshold',
     'frame_change_method',
     *FRAME_CHANGE_NUMERIC_SETTINGS,
-    '--subtitle_format', '--refine_subtitle_tracks', '--restore_fade_animation',
+    '--subtitle_format', '--refine_subtitle_tracks', '--use_ml_boundary', '--restore_fade_animation', '--ass_review_hints',
     '--ocr_image_max_width',
     '--disable_stitching',
     '--frames_to_skip',
@@ -4798,7 +4901,12 @@ while True:
                 window['--subtitle_format'].update(args.get('subtitle_format') or
                                                    ('ass' if args.get('output', '').lower().endswith('.ass') else 'srt'))
                 window['--refine_subtitle_tracks'].update(args.get('refine_subtitle_tracks', False))
+                if '--use_ml_boundary' in window.AllKeysDict:
+                    bm_val = str(args.get('boundary_model', 'active' if args.get('refine_subtitle_tracks') else 'off')).lower()
+                    window['--use_ml_boundary'].update(bm_val != 'off' if args.get('refine_subtitle_tracks') else True)
                 window['--restore_fade_animation'].update(args.get('restore_fade_animation', False))
+                if '--ass_review_hints' in window.AllKeysDict:
+                    window['--ass_review_hints'].update(args.get('ass_review_hints', False))
                 # Restore remaining simple arguments
                 for arg_key, arg_val in args.items():
                     if arg_key in ('ocr_engine', 'lang', 'subtitle_alignment', 'subtitle_alignment2', 'det_model', 'rec_model', 'log_level', 'log_dir', 'save_ocr_images', 'ocr_images_output_dir'):

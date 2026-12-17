@@ -757,6 +757,15 @@ def process_ssim_group(union_rects: list[list[float]], group_frames: list[tuple[
 
     def pick_best(batch: list[dict[str, Any]]) -> dict[str, Any]:
         best = max(batch, key=lambda x: x["det_score"])
+        if len(batch) >= 2:
+            max_score = best["det_score"]
+            # Prefer a stable interior frame over the onset frame so hard-cut transitions have both neighbors intact.
+            eligible = [
+                item for item in batch[1:]
+                if item["det_score"] >= max_score - 0.05 and item["det_score"] >= 0.75
+            ]
+            if eligible:
+                best = eligible[len(eligible) // 2]
         m = best["m"]
         img = loaded_grids[m["grid_file"]].crop_rect(m["x"], m["y"], m["x"] + m["w"], m["y"] + m["h"])
         result = {"img": img, "frame_idx": batch[0]["frame_idx"], "det_score": best["det_score"]}

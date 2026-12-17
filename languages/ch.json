@@ -190,7 +190,16 @@
     "cli_starting_lens": "正在启动 Google Lens CLI...",
     "lbl_frame": "帧",
     "cli_starting_paddleocr": "正在启动 PaddleOCR...",
+    "cli_exporting_hayai_crops": "正在导出 Hayai 无损行图像：{} / {}",
+    "cli_starting_hayai": "正在启动 Hayai（校验并加载模型）...",
+    "cli_planning_hayai_batches": "正在为 {} 张图像规划 Hayai OCR 批次...",
     "cli_generating_subs": "正在生成字幕...",
+    "cli_refining_anchors": "正在构建字幕边界锚点...",
+    "cli_refining_scanning": "正在扫描淡入淡出边界...",
+    "cli_refining_merging": "正在合并碎片与消歧边界...",
+    "cli_refining_visibility": "正在分析可见度并复核边界...",
+    "cli_refining_exporting": "正在完成字幕生成...",
+    "eta_refining": "ETA 精修",
     "log_reached_end": "已达到结束时间。正在停止。",
     "cli_note_lens_no_rec_images": "注意：Google Lens 尚不支持保存 OCR 图像；仅会保存检测图像。",
     "unknown": "未知",
@@ -285,5 +294,9 @@
     "lbl_ocr_logs_dir": "OCR 日志输出目录：",
     "tip_ocr_logs_dir": "保存 OCR 诊断日志和运行产物的根目录。\n仅保留最近 3 次已完成的运行。除非启用“保存 OCR 诊断日志”，否则此项禁用。",
     "btn_open_folder": "打开",
-    "error_log_dir_not_found": "日志目录尚不存在：\n{}"
+    "error_log_dir_not_found": "日志目录尚不存在：\n{}",
+    "chk_use_ml_boundary": "启用机器学习边界判别（1D-CNN）",
+    "tip_use_ml_boundary": "开启字幕边界恢复时默认启用，调用内置 1D-CNN 模型精修淡入淡出与硬切边界；取消勾选则仅使用规则层恢复。",
+    "chk_ass_review_hints": "在 ASS 特效栏标记建议复核时间轴（仅 ASS）",
+    "tip_ass_review_hints": "选择 ASS 格式并开启字幕边界恢复后可用；对高风险边界和极短残句在 ASS Effect 栏写入“待复核(入场/出场/入场+出场/短残句)”。"
 }

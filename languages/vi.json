@@ -185,6 +185,9 @@
     "cli_starting_lens": "Đang khởi động Google Lens CLI...",
     "lbl_frame": "Khung hình",
     "cli_starting_paddleocr": "Đang khởi động PaddleOCR...",
+    "cli_exporting_hayai_crops": "Đang xuất ảnh cắt dòng cho Hayai: {} / {}",
+    "cli_starting_hayai": "Đang khởi động Hayai (đang kiểm tra và tải mô hình)...",
+    "cli_planning_hayai_batches": "Đang lập kế hoạch lô Hayai OCR cho {} ảnh...",
     "cli_generating_subs": "Đang tạo phụ đề...",
     "log_reached_end": "Đã đạt đến thời gian kết thúc. Đang dừng.",
     "cli_note_lens_no_rec_images": "Lưu ý: Google Lens chưa hỗ trợ lưu hình ảnh OCR; chỉ hình ảnh phát hiện sẽ được lưu.",
@@ -274,5 +277,9 @@
     "lbl_ocr_logs_dir": "Thư mục đầu ra nhật ký OCR:",
     "tip_ocr_logs_dir": "Thư mục gốc nơi lưu nhật ký chẩn đoán OCR.\nTự động chỉ giữ lại 3 lần chạy hoàn tất gần nhất. Bị vô hiệu hóa trừ khi bật \"Lưu nhật ký chẩn đoán OCR\".",
     "btn_open_folder": "Mở",
-    "error_log_dir_not_found": "Thư mục nhật ký chưa tồn tại:\n{}"
+    "error_log_dir_not_found": "Thư mục nhật ký chưa tồn tại:\n{}",
+    "chk_use_ml_boundary": "Dùng tinh chỉnh ranh giới bằng ML (1D-CNN)",
+    "tip_use_ml_boundary": "Mặc định bật khi khôi phục ranh giới phụ đề được bật. Dùng mô hình 1D-CNN tích hợp để tinh chỉnh mốc thời gian.",
+    "chk_ass_review_hints": "Đánh dấu gợi ý kiểm tra mốc thời gian trong cột Effect ASS (chỉ ASS)",
+    "tip_ass_review_hints": "Chọn ASS và bật khôi phục ranh giới phụ đề để đánh dấu các dòng nghi vấn trong cột Effect."
 }

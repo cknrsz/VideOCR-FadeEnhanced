@@ -185,6 +185,9 @@
     "cli_starting_lens": "Zagon orodja Google Lens CLI ...",
     "lbl_frame": "Sličica",
     "cli_starting_paddleocr": "Zagon PaddleOCR ...",
+    "cli_exporting_hayai_crops": "Izvažanje izrezkov vrstic za Hayai: {} / {}",
+    "cli_starting_hayai": "Zagon Hayai (preverjanje in nalaganje modela)...",
+    "cli_planning_hayai_batches": "Načrtovanje paketov Hayai OCR za {} slik...",
     "cli_generating_subs": "Ustvarjanje podnapisov ...",
     "log_reached_end": "Dosežen je končni čas. Ustavljanje.",
     "cli_note_lens_no_rec_images": "Opomba: Google Lens še ne podpira shranjevanja slik prepoznavanja; shranjene bodo samo slike zaznavanja.",
@@ -274,5 +277,9 @@
     "lbl_ocr_logs_dir": "Izhodna mapa dnevnikov OCR:",
     "tip_ocr_logs_dir": "Korenska mapa za shranjevanje diagnostičnih dnevnikov OCR.\nSamodejno ohrani le zadnje 3 zaključene zagone. Onemogočeno, razen če je omogočeno \"Shrani diagnostične dnevnike OCR\".",
     "btn_open_folder": "Odpri",
-    "error_log_dir_not_found": "Mapa dnevnikov še ne obstaja:\n{}"
+    "error_log_dir_not_found": "Mapa dnevnikov še ne obstaja:\n{}",
+    "chk_use_ml_boundary": "Uporabi ML natančno določanje meja (1D-CNN)",
+    "tip_use_ml_boundary": "Privzeto omogočeno ob obnovitvi meja podnapisov. Uporablja vgrajeni model 1D-CNN.",
+    "chk_ass_review_hints": "Označi namige za pregled časovnice v stolpcu Effect ASS (samo ASS)",
+    "tip_ass_review_hints": "Izberite ASS in omogočite obnovitev meja za označevanje sumljivih vrstic v stolpcu Effect."
 }

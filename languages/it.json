@@ -185,6 +185,9 @@
     "cli_starting_lens": "Avvio CLI di Google Lens...",
     "lbl_frame": "Fotogramma",
     "cli_starting_paddleocr": "Avvio PaddleOCR...",
+    "cli_exporting_hayai_crops": "Esportazione ritagli di riga Hayai: {} / {}",
+    "cli_starting_hayai": "Avvio di Hayai (verifica e caricamento del modello)...",
+    "cli_planning_hayai_batches": "Pianificazione dei batch OCR Hayai per {} immagine/i...",
     "cli_generating_subs": "Generazione sottotitoli...",
     "log_reached_end": "Raggiunto l'orario di fine. Interruzione in corso.",
     "cli_note_lens_no_rec_images": "Nota: Google Lens non supporta ancora il salvataggio delle immagini OCR; verranno salvate solo le immagini di rilevamento.",
@@ -274,5 +277,9 @@
     "lbl_ocr_logs_dir": "Directory di output dei log OCR:",
     "tip_ocr_logs_dir": "Cartella principale in cui vengono salvati i log diagnostici OCR.\nMantiene automaticamente solo le ultime 3 esecuzioni completate. Disabilitato a meno che \"Salva log diagnostici OCR\" non sia attivo.",
     "btn_open_folder": "Apri",
-    "error_log_dir_not_found": "La directory dei log non esiste ancora:\n{}"
+    "error_log_dir_not_found": "La directory dei log non esiste ancora:\n{}",
+    "chk_use_ml_boundary": "Usa raffinamento ML dei confini (1D-CNN)",
+    "tip_use_ml_boundary": "Attivo per impostazione predefinita con il recupero confini. Usa il modello 1D-CNN integrato per rifinire i tempi.",
+    "chk_ass_review_hints": "Segnala avvisi di revisione nella colonna Effect ASS (solo ASS)",
+    "tip_ass_review_hints": "Seleziona ASS e attiva il recupero confini per evidenziare le righe sospette nella colonna Effect."
 }

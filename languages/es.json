@@ -185,6 +185,9 @@
     "cli_starting_lens": "Iniciando Google Lens CLI...",
     "lbl_frame": "Fotograma",
     "cli_starting_paddleocr": "Iniciando PaddleOCR...",
+    "cli_exporting_hayai_crops": "Exportando recortes de línea para Hayai: {} / {}",
+    "cli_starting_hayai": "Iniciando Hayai (verificando y cargando el modelo)...",
+    "cli_planning_hayai_batches": "Planificando lotes de OCR de Hayai para {} imagen(es)...",
     "cli_generating_subs": "Generando subtítulos...",
     "log_reached_end": "Tiempo de finalización alcanzado. Deteniendo.",
     "cli_note_lens_no_rec_images": "Nota: Google Lens aún no admite el guardado de imágenes de OCR; solo se guardarán las imágenes de detección.",
@@ -274,5 +277,9 @@
     "lbl_ocr_logs_dir": "Directorio de salida de registros OCR:",
     "tip_ocr_logs_dir": "Carpeta raíz donde se guardan los registros de diagnóstico OCR.\nConserva automáticamente solo las últimas 3 ejecuciones finalizadas. Deshabilitado a menos que se active \"Guardar registros de diagnóstico OCR\".",
     "btn_open_folder": "Abrir",
-    "error_log_dir_not_found": "El directorio de registros aún no existe:\n{}"
+    "error_log_dir_not_found": "El directorio de registros aún no existe:\n{}",
+    "chk_use_ml_boundary": "Usar refinamiento de bordes con ML (1D-CNN)",
+    "tip_use_ml_boundary": "Activado por defecto cuando la recuperación de bordes está activa. Usa el modelo 1D-CNN integrado para afinar los tiempos.",
+    "chk_ass_review_hints": "Marcar avisos de revisión en la columna Effect de ASS (solo ASS)",
+    "tip_ass_review_hints": "Seleccione ASS y active la recuperación de bordes para marcar subtítulos sospechosos en la columna Effect."
 }

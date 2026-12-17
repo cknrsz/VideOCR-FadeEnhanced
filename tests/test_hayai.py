@@ -44,8 +44,94 @@ class Core(unittest.TestCase):
                 infer(job, job, records, False)
             self.assertEqual(
                 [call.args[0] for call in output.call_args_list],
-                [f"Step 3/3: Performing OCR on image {i} of 3" for i in range(4)],
+                [
+                    "Starting Hayai (verifying and loading model)...",
+                    *(f"Step 3/3: Performing OCR on image {i} of 3" for i in range(4)),
+                ],
             )
+
+    def test_infer_reports_worker_stage_transitions_before_ocr(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            job = Path(tmp)
+            records = [{"id": 0}, {"id": 1}]
+            events = iter([
+                ("log", b"HAYAI_STAGE:planning_batches\n"),
+                ("log", b"HAYAI_STAGE:ocr_started\n"),
+                ("res", b'{"id":0}\n'),
+                ("res", b'{"id":1}\n'),
+            ])
+
+            def poll():
+                ev = next(events, None)
+                if ev is None:
+                    return 0
+                kind, data = ev
+                if kind == "log":
+                    with (job / "worker.log").open("ab") as fp:
+                        fp.write(data)
+                    return None
+                with (job / "results.jsonl").open("ab") as fp:
+                    fp.write(data)
+                return 0 if data == b'{"id":1}\n' else None
+
+            worker = SimpleNamespace(poll=poll, returncode=0)
+            with (
+                patch("videocr.hayai.runtime", return_value=(job, job)),
+                patch("videocr.hayai.subprocess.Popen", return_value=worker),
+                patch("videocr.hayai.time.sleep"),
+                patch("builtins.print") as output,
+            ):
+                infer(job, job, records, False)
+            self.assertEqual(
+                [call.args[0] for call in output.call_args_list],
+                [
+                    "Starting Hayai (verifying and loading model)...",
+                    "Planning Hayai OCR batches for 2 image(s)...",
+                    "Step 3/3: Performing OCR on image 0 of 2",
+                    "Step 3/3: Performing OCR on image 1 of 2",
+                    "Step 3/3: Performing OCR on image 2 of 2",
+                ],
+            )
+
+    def test_export_lines_reports_progress(self):
+        from contextlib import nullcontext
+        from videocr import line_crops
+
+        with tempfile.TemporaryDirectory() as tmp:
+            obs = SimpleNamespace(
+                zones=[
+                    SimpleNamespace(
+                        recognition={
+                            0: SimpleNamespace(source=0),
+                            5: SimpleNamespace(source=5),
+                        }
+                    )
+                ]
+            )
+            video = SimpleNamespace(
+                path="dummy.mp4",
+                observations=obs,
+                validated_zones=[{"crop_str": "10:10:0:0", "w": 10, "h": 10}],
+            )
+            fake_reader = SimpleNamespace(decoded=2, converted=2, peak_cache_bytes=0)
+            rgb = np.zeros((4, 4, 3), dtype=np.uint8)
+            seen = []
+
+            def fake_records(_video, _reader, _z, event, _integrated):
+                yield {"id": f"f{event.source}"}, rgb
+
+            with (
+                patch("videocr.line_crops.WindowFrames", return_value=nullcontext(fake_reader)),
+                patch("videocr.line_crops.line_records", side_effect=fake_records),
+            ):
+                records = line_crops.export_lines(
+                    video,
+                    tmp,
+                    progress=lambda done, total: seen.append((done, total)),
+                )
+            self.assertEqual(len(records), 2)
+            self.assertEqual(seen[0], (0, 2))
+            self.assertEqual(seen[-1], (2, 2))
 
     def test_contested_blank_needs_separation_and_short_frame_time(self):
         image = np.zeros((4, 4), dtype=np.uint8)
@@ -304,4 +390,86 @@ class Core(unittest.TestCase):
                 subtitles(v)
                 self.assertEqual(len(v.pred_subs), 2)
                 self.assertEqual(v.pred_subs[1].index_start - v.pred_subs[0].index_end - 1, n)
+
+    def test_single_source_recall_and_hard_vetoes(self):
+        base = dict(zone=0, group=10, row=0, source=10, pts_ms=333.3, crop=(20, 20, 500, 70),
+                    core=(24, 24, 496, 66), points=False)
+        rows = [
+            # 1. Static hard-cut onset long line (left neighbor ~0, right neighbor ~1, moderate strength >= 4)
+            dict(base, id="hard_cut_long", det_score=0.88, strength=4.5, neighbors=[0.02, 0.999]),
+            # 2. Dynamic background high-confidence single frame (near between 0.45 and 0.83)
+            dict(base, id="dyn_high_conf", pts_ms=3000.0, source=90, group=90,
+                 det_score=0.82, strength=4.2, neighbors=[0.10, 0.55]),
+            # 3. Gray-zone recall fallback (near > 0.30, det_score >= 0.55, ambiguity <= 0.25)
+            dict(base, id="gray_fallback", pts_ms=6000.0, source=180, group=180,
+                 det_score=0.58, strength=2.5, neighbors=[0.05, 0.35]),
+            # 4. Hard vetoes must still reject
+            dict(base, id="veto_rep", pts_ms=9000.0, source=270, group=270,
+                 det_score=0.95, strength=20.0, neighbors=[0.99, 0.99]),
+            dict(base, id="veto_unstable", pts_ms=12000.0, source=360, group=360,
+                 det_score=0.45, strength=10.0, neighbors=[0.90, 0.95]),
+            dict(base, id="veto_empty", pts_ms=15000.0, source=450, group=450,
+                 det_score=0.90, strength=10.0, neighbors=[0.90, 0.95]),
+            dict(base, id="below_fallback", pts_ms=18000.0, source=540, group=540,
+                 det_score=0.45, strength=3.0, neighbors=[0.10, 0.20]),
+        ]
+        results = {
+            "hard_cut_long": dict(text="それで私屋台やっているじゃないですか", mean_logp=-0.02, stop="eos", special=[], repetitive=False),
+            "dyn_high_conf": dict(text="動きのある背景の台詞", mean_logp=-0.04, stop="eos", special=[], repetitive=False),
+            "gray_fallback": dict(text="薄い字幕の救済テスト", mean_logp=-0.20, stop="eos", special=[], repetitive=False),
+            "veto_rep": dict(text="あああああ", mean_logp=-0.01, stop="eos", special=[], repetitive=True),
+            "veto_unstable": dict(text="ッ", mean_logp=-0.25, stop="eos", special=[], repetitive=False),
+            "veto_empty": dict(text="   ", mean_logp=0.0, stop="eos", special=[], repetitive=False),
+            "below_fallback": dict(text="ノイズ", mean_logp=-0.05, stop="eos", special=[], repetitive=False),
+        }
+        decide(rows, results)
+        by_id = {r["id"]: r for r in rows}
+        self.assertTrue(by_id["hard_cut_long"]["accepted"])
+        self.assertEqual(by_id["hard_cut_long"]["decision"], "neighbor_strokes")
+        self.assertTrue(by_id["dyn_high_conf"]["accepted"])
+        self.assertEqual(by_id["dyn_high_conf"]["decision"], "high_conf_single")
+        self.assertTrue(by_id["gray_fallback"]["accepted"])
+        self.assertEqual(by_id["gray_fallback"]["decision"], "recall_fallback")
+        self.assertFalse(by_id["veto_rep"]["accepted"])
+        self.assertEqual(by_id["veto_rep"]["decision"], "decoder_warning")
+        self.assertFalse(by_id["veto_unstable"]["accepted"])
+        self.assertEqual(by_id["veto_unstable"]["decision"], "unstable_reading")
+        self.assertFalse(by_id["veto_empty"]["accepted"])
+        self.assertEqual(by_id["veto_empty"]["decision"], "empty_text")
+        self.assertFalse(by_id["below_fallback"]["accepted"])
+        self.assertEqual(by_id["below_fallback"]["decision"], "unconfirmed")
+
+    def test_process_ssim_group_prefers_non_first_stable_frame(self):
+        frame = utils.Frame(bytes([128] * (40 * 40 * 3)), 40, 40)
+        grids = {"g.jpg": frame}
+        rect = [[5.0, 5.0, 35.0, 35.0]]
+
+        def make_group(entries):
+            return [
+                (idx, rect, score, {"grid_file": "g.jpg", "frame_idx": idx, "x": 0, "y": 0, "w": 40, "h": 40})
+                for idx, score in entries
+            ]
+
+        # 2-frame group where onset has slightly higher score -> still prefers f1 (non-first)
+        items, _ = utils.process_ssim_group(rect, make_group([(10, 0.90), (20, 0.87)]), grids, 0.8, retain_mapping=True)
+        self.assertEqual(items[0]["frame_idx"], 10)
+        self.assertEqual(items[0]["source_idx"], 20)
+
+        # 3-frame group avoids onset frame 10
+        items3, _ = utils.process_ssim_group(
+            rect, make_group([(10, 0.91), (20, 0.88), (30, 0.89)]), grids, 0.8, retain_mapping=True
+        )
+        self.assertEqual(items3[0]["frame_idx"], 10)
+        self.assertIn(items3[0]["source_idx"], (20, 30))
+
+        # Falls back to first frame when non-first frames have much lower or weak score
+        items_low, _ = utils.process_ssim_group(
+            rect, make_group([(10, 0.90), (20, 0.60)]), grids, 0.8, retain_mapping=True
+        )
+        self.assertEqual(items_low[0]["source_idx"], 10)
+
+        # Single-frame group keeps the single frame
+        items_single, _ = utils.process_ssim_group(rect, make_group([(10, 0.90)]), grids, 0.8, retain_mapping=True)
+        self.assertEqual(items_single[0]["source_idx"], 10)
+
 

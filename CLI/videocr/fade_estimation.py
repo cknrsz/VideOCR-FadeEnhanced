@@ -27,6 +27,7 @@ class FadeEstimate:
     midpoint_visibility: float | None = None
     midpoint_ms: float | None = None
     frame_visibilities: tuple[tuple[int, float, float], ...] = ()
+    control_points: tuple[tuple[float, float], ...] = ()
 
 
 def estimate_fade(samples: dict[int, StrokeResponse], stamps: dict[int, float], first: int, last: int,
@@ -215,6 +216,202 @@ def _estimate_side_from_profile(
     return FadeEstimate()
 
 
+def _extract_alpha_control_points(
+    ramp_pts_ms: list[float],
+    ramp_alpha: list[float],
+    *,
+    max_points: int = 2,
+    dev_threshold: float = 0.07,
+) -> tuple[tuple[float, float], ...]:
+    """Extract 1-2 interior piecewise control points (pts_ms, alpha) by max deviation from chord.
+
+    Returns () when the curve is well-approximated by a single linear segment.
+    """
+    n = len(ramp_pts_ms)
+    if n < 4:
+        return ()
+    t0, a0 = ramp_pts_ms[0], ramp_alpha[0]
+    t1, a1 = ramp_pts_ms[-1], ramp_alpha[-1]
+    span_t = t1 - t0
+    if abs(span_t) < 1e-3:
+        return ()
+
+    def _max_dev_idx(lo: int, hi: int) -> tuple[int, float]:
+        if hi - lo <= 1:
+            return -1, 0.0
+        ta, aa = ramp_pts_ms[lo], ramp_alpha[lo]
+        tb, ab = ramp_pts_ms[hi], ramp_alpha[hi]
+        dt = tb - ta
+        if abs(dt) < 1e-3:
+            return -1, 0.0
+        best_i, best_d = -1, 0.0
+        for k in range(lo + 1, hi):
+            u = (ramp_pts_ms[k] - ta) / dt
+            interp = aa + u * (ab - aa)
+            d = abs(ramp_alpha[k] - interp)
+            if d > best_d:
+                best_d = d
+                best_i = k
+        return best_i, best_d
+
+    i1, d1 = _max_dev_idx(0, n - 1)
+    if i1 <= 0 or d1 <= dev_threshold:
+        return ()
+    picked = [i1]
+    if max_points >= 2 and n >= 6:
+        il, dl = _max_dev_idx(0, i1)
+        ir, dr = _max_dev_idx(i1, n - 1)
+        if max(dl, dr) > dev_threshold * 0.85:
+            i2 = il if dl >= dr else ir
+            if i2 > 0 and i2 != i1:
+                picked.append(i2)
+    picked.sort()
+    return tuple(
+        (round(float(ramp_pts_ms[i]), 3), round(float(max(0.02, min(0.98, ramp_alpha[i]))), 4))
+        for i in picked
+    )
+
+
+def _estimate_side_from_alpha(
+    alpha_map: dict[int, float],
+    stamps: dict[int, float],
+    first: int,
+    last: int,
+    visible_boundary_ms: float,
+    offset_ms: float,
+    total_frames: int,
+    *,
+    opening: bool,
+) -> FadeEstimate:
+    """Estimate transition timing & piecewise control points from ML-calibrated alpha_hat(t)."""
+    edge_f = first if opening else last
+    step = 1 if opening else -1
+    if (opening and edge_f <= 0) or (not opening and edge_f >= total_frames - 1):
+        return FadeEstimate()
+    track_len = last - first + 1
+    if track_len < 3:
+        return FadeEstimate()
+    if edge_f not in alpha_map or (edge_f - step) not in alpha_map:
+        return FadeEstimate()
+
+    a_edge = float(np.clip(alpha_map[edge_f], 0.0, 1.0))
+    a_out = float(np.clip(alpha_map[edge_f - step], 0.0, 1.0))
+    vis_boundary_out = visible_boundary_ms - offset_ms
+
+    # Require exterior frame to be genuinely dark relative to edge frame
+    if a_out > max(0.10, a_edge + 0.04):
+        return FadeEstimate()
+
+    # 1. Hard cut: already near full opacity on the very first/last visible frame
+    if a_edge >= 0.90 and a_out <= 0.08:
+        return FadeEstimate(
+            status='hard_cut',
+            duration_ms=0.0,
+            transition_ms=vis_boundary_out,
+            confidence=0.92,
+            kind='hard_cut',
+            frame_count=0,
+            first_visible_frame=first if opening else None,
+            stable_frame=edge_f,
+            last_visible_frame=last if not opening else None,
+            initial_visibility=round(a_edge, 4),
+        )
+
+    # 2. Scan inward for true stable plateau: alpha_hat >= 0.96, or >= 0.92 with flat 1st diff
+    max_scan = min(track_len, 160)
+    seq_frames: list[int] = []
+    seq_alpha: list[float] = []
+    stable_idx: int | None = None
+    for k in range(max_scan):
+        f = edge_f + k * step
+        if f < first or f > last or f not in alpha_map or f not in stamps:
+            break
+        val = float(np.clip(alpha_map[f], 0.0, 1.0))
+        seq_frames.append(f)
+        seq_alpha.append(val)
+        if k >= 1:
+            if val >= 0.96 or (val >= 0.92 and abs(val - seq_alpha[-2]) <= 0.015):
+                stable_idx = k
+                break
+    if stable_idx is None:
+        # Handle non-full max_alpha cues (e.g. 0.55..0.90) that still reach a flat plateau
+        if len(seq_alpha) >= 4:
+            peak_val = max(seq_alpha)
+            if peak_val >= 0.45 and peak_val - a_edge >= 0.16:
+                for k in range(1, len(seq_alpha) - 1):
+                    if seq_alpha[k] >= peak_val - 0.025 and abs(seq_alpha[k + 1] - seq_alpha[k]) <= 0.02:
+                        stable_idx = k
+                        break
+    if stable_idx is None or stable_idx < 1:
+        return FadeEstimate()
+
+    stable_f = seq_frames[stable_idx]
+    a_stable = seq_alpha[stable_idx]
+    span = a_stable - a_edge
+    if span < 0.14:
+        return FadeEstimate()
+
+    trans_ms = stamps[stable_f] - offset_ms
+    dur_ms = abs(trans_ms - vis_boundary_out)
+    if dur_ms <= 0:
+        return FadeEstimate()
+
+    # Check monotonicity along the ramp
+    ramp_vals = seq_alpha[:stable_idx + 1]
+    ramp_frames = seq_frames[:stable_idx + 1]
+    diffs = np.diff(ramp_vals)
+    if np.any(diffs < -0.08) or float(np.sum(np.maximum(0.0, -diffs))) > span * 0.25:
+        return FadeEstimate()
+
+    if stable_idx == 1:
+        return FadeEstimate(
+            status='estimated',
+            duration_ms=dur_ms,
+            transition_ms=trans_ms,
+            confidence=0.88,
+            kind='single_frame',
+            frame_count=1,
+            first_visible_frame=first if opening else None,
+            stable_frame=stable_f,
+            last_visible_frame=last if not opening else None,
+            initial_visibility=round(max(0.03, min(0.90, a_edge)), 4),
+            frame_visibilities=((edge_f, stamps[edge_f] - offset_ms, round(a_edge, 4)),),
+        )
+
+    # Order ramp chronologically for control point extraction (for closing: stable -> edge; for opening: edge -> stable)
+    if opening:
+        chrono_frames = ramp_frames
+        chrono_alpha = ramp_vals
+    else:
+        chrono_frames = list(reversed(ramp_frames))
+        chrono_alpha = list(reversed(ramp_vals))
+    chrono_pts = [stamps[f] - offset_ms for f in chrono_frames]
+    ctrl_pts = _extract_alpha_control_points(chrono_pts, chrono_alpha, max_points=2, dev_threshold=0.07)
+
+    kind = 'nonlinear' if ctrl_pts else ('slow_linear' if dur_ms >= 550.0 else 'linear')
+    mid_pt = ctrl_pts[0] if ctrl_pts else None
+    conf = min(0.97, 0.72 + 0.20 * min(1.0, span))
+    return FadeEstimate(
+        status='estimated',
+        duration_ms=dur_ms,
+        transition_ms=trans_ms,
+        confidence=round(conf, 3),
+        kind=kind,
+        frame_count=stable_idx,
+        first_visible_frame=first if opening else None,
+        stable_frame=stable_f,
+        last_visible_frame=last if not opening else None,
+        initial_visibility=round(max(0.02, min(0.95, a_edge)), 4),
+        midpoint_visibility=mid_pt[1] if mid_pt is not None else None,
+        midpoint_ms=mid_pt[0] if mid_pt is not None else None,
+        frame_visibilities=tuple(
+            (f, stamps[f] - offset_ms, round(a, 4))
+            for f, a in zip(ramp_frames[:-1], ramp_vals[:-1])
+        ),
+        control_points=ctrl_pts,
+    )
+
+
 def estimate_track_fades(
     profile: TrackVisibilityProfile,
     stamps: dict[int, float],
@@ -222,15 +419,31 @@ def estimate_track_fades(
     start_ms: float,
     end_ms: float,
     offset_ms: float,
+    *,
+    ml_alpha_opening: dict[int, float] | None = None,
+    ml_alpha_closing: dict[int, float] | None = None,
 ) -> tuple[FadeEstimate, FadeEstimate]:
-    """Estimate opening and closing FadeEstimate from unified TrackVisibilityProfile."""
+    """Estimate opening and closing FadeEstimate from unified TrackVisibilityProfile (and optional ML alpha curve)."""
     first, last = profile.first_visible, profile.last_visible
-    fade_in = _estimate_side_from_profile(
-        profile.opening_frames, profile.opening_review, first, last, start_ms, offset_ms, total_frames, opening=True
-    )
-    fade_out = _estimate_side_from_profile(
-        profile.closing_frames, profile.closing_review, first, last, end_ms, offset_ms, total_frames, opening=False
-    )
+    fade_in = FadeEstimate()
+    if ml_alpha_opening:
+        fade_in = _estimate_side_from_alpha(
+            ml_alpha_opening, stamps, first, last, start_ms, offset_ms, total_frames, opening=True
+        )
+    if fade_in.status == 'unknown':
+        fade_in = _estimate_side_from_profile(
+            profile.opening_frames, profile.opening_review, first, last, start_ms, offset_ms, total_frames, opening=True
+        )
+
+    fade_out = FadeEstimate()
+    if ml_alpha_closing:
+        fade_out = _estimate_side_from_alpha(
+            ml_alpha_closing, stamps, first, last, end_ms, offset_ms, total_frames, opening=False
+        )
+    if fade_out.status == 'unknown':
+        fade_out = _estimate_side_from_profile(
+            profile.closing_frames, profile.closing_review, first, last, end_ms, offset_ms, total_frames, opening=False
+        )
 
     # Handle short no-plateau cues with a clear single interior peak (len >= 5 frames)
     if (

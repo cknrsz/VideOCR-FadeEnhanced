@@ -19,7 +19,13 @@ import wordninja_enhanced as wordninja
 
 from . import utils
 from .diagnostics import DiagnosticLogger, resolve_log_level
-from .frame_change import DEFAULT_BLOCK_SIZE, DEFAULT_FRAME_CHANGE_METHOD, DEFAULT_MAE_THRESHOLD, max_block_mae
+from .frame_change import (
+    DEFAULT_BLOCK_SIZE,
+    DEFAULT_FRAME_CHANGE_METHOD,
+    DEFAULT_MAE_THRESHOLD,
+    DEFAULT_TIGHT_BOX_SSIM_THRESHOLD,
+    max_block_mae,
+)
 from .models import PredictedFrames, PredictedSubtitle
 from .observations import FrameObservation, PipelineObservations, RecognitionObservation, ZoneObservations
 from .pyav_adapter import Capture, VideoDecodeError, get_video_properties
@@ -58,6 +64,8 @@ class Video:
         self.observations: PipelineObservations | None = None
         self.refine_subtitle_tracks = False
         self.refinement_debug: str | None = None
+        self.boundary_model: str = 'off'
+        self.boundary_model_path: str | None = None
         self.diagnostics: DiagnosticLogger | None = None
         self._own_diagnostics = False
         self._ocr_elapsed_ms = 0.0
@@ -78,7 +86,8 @@ class Video:
                 crop_zones: list[dict[str, int]], ocr_image_max_width: int, disable_stitching: bool, normalize_to_simplified_chinese: bool,
                 save_ocr_images: bool, ocr_images_output_dir: str, *,
                 frame_change_method: str = DEFAULT_FRAME_CHANGE_METHOD, block_size: int = DEFAULT_BLOCK_SIZE,
-                mae_threshold: float = DEFAULT_MAE_THRESHOLD, refine_subtitle_tracks: bool = False,
+                mae_threshold: float = DEFAULT_MAE_THRESHOLD, tight_ssim_threshold: int = DEFAULT_TIGHT_BOX_SSIM_THRESHOLD,
+                refine_subtitle_tracks: bool = False,
                 refinement_debug: str | None = None, rec_model: str | None = None,
                 log_level: str | None = None, log_dir: str | None = None,
                 _diagnostics: DiagnosticLogger | None = None) -> None:
@@ -133,6 +142,7 @@ class Video:
                     'use_angle_cls': use_angle_cls,
                     'brightness_threshold': brightness_threshold,
                     'ssim_threshold': ssim_threshold,
+                    'tight_ssim_threshold': tight_ssim_threshold,
                     'frame_change_method': frame_change_method,
                     'block_size': block_size,
                     'mae_threshold': mae_threshold,
@@ -170,8 +180,11 @@ class Video:
             if not 0 <= mae_threshold <= 255:
                 raise ValueError("MAE Threshold must be a finite number from 0 to 255.")
 
+        if not 0 <= tight_ssim_threshold <= 100:
+            raise ValueError("Tight SSIM Threshold must be an integer from 0 to 100.")
         conf_threshold_ratio = conf_threshold / 100
         ssim_threshold_ratio = ssim_threshold / 100
+        tight_box_ssim_ratio = tight_ssim_threshold / 100
         filter_frames = use_block_mae or ssim_threshold_ratio < 1
         self.lang = lang
         self.use_fullframe = use_fullframe
@@ -788,7 +801,7 @@ class Video:
             # Detection pass and SSIM filtering on detected text boxes
             # --------------------------------------------------------
             step2_started = perf_counter()
-            TIGHT_BOX_SSIM_THRESHOLD = 0.85
+            TIGHT_BOX_SSIM_THRESHOLD = tight_box_ssim_ratio
             total_stitched_frames = sum(len(mappings) for mappings in det_stitch_map.values())
             print(f"Running Text-Detection-Only pass on {total_stitched_frames} filtered frame(s) stitched into {det_counter} image grid(s)...", flush=True)
 
@@ -1442,11 +1455,18 @@ class Video:
             shutil.rmtree(temp_dir, ignore_errors=True)
 
     def get_subtitles(self, sim_threshold: int, max_merge_gap_sec: float, lang: str, post_processing: bool, min_subtitle_duration_sec: float, subtitle_alignments: list[str | None], *,
-                      subtitle_format: str = 'srt', restore_fade_animation: bool = False) -> str:
+                      subtitle_format: str = 'srt', restore_fade_animation: bool = False,
+                      ass_review_hints: bool = False,
+                      boundary_model: str | None = None, boundary_model_path: str | None = None) -> str:
         if subtitle_format not in ('srt', 'ass'):
             raise ValueError(f'Unsupported subtitle format: {subtitle_format}')
         if restore_fade_animation and (subtitle_format != 'ass' or not self.refine_subtitle_tracks):
             raise ValueError('Fade animation requires ASS output and subtitle boundary recovery.')
+        if boundary_model is not None:
+            self.boundary_model = boundary_model
+        if boundary_model_path is not None:
+            self.boundary_model_path = boundary_model_path
+        effective_review_hints = bool(ass_review_hints and subtitle_format == 'ass' and self.refine_subtitle_tracks)
         diag = self.diagnostics
         gen_started = perf_counter()
         self._generate_subtitles(sim_threshold, max_merge_gap_sec, lang, post_processing, min_subtitle_duration_sec,
@@ -1463,6 +1483,7 @@ class Video:
                 frame_timestamps=self.frame_timestamps, start_time_offset_ms=self.start_time_offset_ms,
                 time_base=getattr(self.observations, 'time_base', None) if self.refine_subtitle_tracks else None,
                 diag_records=ass_diag,
+                include_review_hints=effective_review_hints,
             )
             if diag is not None and diag.enabled and ass_diag is not None:
                 by_obj = {rec['sub_obj_id']: rec for rec in ass_diag}
@@ -1483,6 +1504,10 @@ class Video:
                         fade_out_status=sub.fade_out.status if sub.fade_out else None,
                         fade_out_kind=sub.fade_out.kind if sub.fade_out else None,
                         fade_out_duration_ms=sub.fade_out.duration_ms if sub.fade_out else None,
+                        review_flag=bool(getattr(sub, 'review_flag', False)),
+                        review_hint_written=bool(effective_review_hints and getattr(sub, 'review_flag', False)),
+                        review_reasons=list(getattr(sub, 'review_reasons', ()) or ()),
+                        review_score=round(float(getattr(sub, 'review_score', 0.0)), 4),
                         export_details=rec,
                     )
         else:
@@ -1509,6 +1534,10 @@ class Video:
                         internal_range=[sub.index_start, sub.index_end + 1],
                         pts_ms=[start_ms, end_ms],
                         text=sub.text,
+                        review_flag=bool(getattr(sub, 'review_flag', False)),
+                        review_hint_written=False,
+                        review_reasons=list(getattr(sub, 'review_reasons', ()) or ()),
+                        review_score=round(float(getattr(sub, 'review_score', 0.0)), 4),
                         export_details={
                             'start_str': start_time,
                             'end_str': end_time,
@@ -1521,6 +1550,25 @@ class Video:
 
         export_ms = (perf_counter() - export_started) * 1000
         if diag is not None and diag.enabled:
+            total_cues = len(self.pred_subs)
+            flagged_cues = sum(1 for sub in self.pred_subs if getattr(sub, 'review_flag', False))
+            ml_base = getattr(diag, '_ml_zone_summary', None)
+            bm_mode = (self.boundary_model or 'off').strip().lower()
+            ml_summary = dict(ml_base) if isinstance(ml_base, dict) else {
+                'mode': bm_mode if self.refine_subtitle_tracks else 'off',
+                'model_path': None,
+                'model_sha256': None,
+                'endpoints_evaluated': 0,
+                'endpoints_applied': 0,
+                'fallback_counts': {},
+            }
+            ml_summary.update({
+                'review_flagged_cues': flagged_cues,
+                'total_exported_cues': total_cues,
+                'review_flagged_rate': round(flagged_cues / max(1, total_cues), 4) if total_cues else 0.0,
+                'ass_review_hints_enabled': effective_review_hints,
+            })
+            diag.set_ml_boundary_summary(ml_summary)
             diag.update_performance({
                 'subtitle_gen_ms': round(gen_ms, 3),
                 'export_ms': round(export_ms, 3),
@@ -1549,9 +1597,15 @@ class Video:
             candidates = [self._process_single_zone(frames, *params, before_cleanup=True,
                           split_candidates=True, _diag_phase='pre_refinement')
                           for frames in zones[:len(self.validated_zones)]]
+            ml_refiner = None
+            bm_mode = (self.boundary_model or 'off').strip().lower()
+            if bm_mode != 'off':
+                from .ml_boundary import MLBoundaryRefiner
+                ml_refiner = MLBoundaryRefiner(mode=bm_mode, weights_path=self.boundary_model_path)
             proposal = refine_tracks(self, candidates, self.observations, min_subtitle_duration_sec,
                                      estimate_animation, self.refinement_debug,
-                                     post_processing=post_processing, diag_logger=diag)
+                                     post_processing=post_processing, diag_logger=diag,
+                                     ml_refiner=ml_refiner)
             if self.refine_subtitle_tracks:
                 refined = proposal
 
@@ -1681,6 +1735,7 @@ class Video:
             return subs
 
         subs = self._merge_short_punctuation_subtitles(subs, post_processing, _diag_phase=_diag_phase)
+        subs = self._dedupe_overlapping_duplicate_subtitles(subs, post_processing, _diag_phase=_diag_phase)
 
         # Filter out subs that are too short
         filtered_subs: list[PredictedSubtitle] = []
@@ -1883,6 +1938,91 @@ class Video:
                 merged_pts_ms=[round(m_start_ms, 3), round(m_end_ms, 3)],
             )
         return merged
+
+    def _dedupe_overlapping_duplicate_subtitles(
+        self,
+        subs: list[PredictedSubtitle],
+        post_processing: bool,
+        *,
+        _diag_phase: str = 'legacy_direct',
+    ) -> list[PredictedSubtitle]:
+        """Conservatively merge heavily overlapping same-zone duplicate subtitles when recovery is off."""
+        if len(subs) < 2:
+            return subs
+
+        from .temporal_refinement import _overlap_text_equivalent, _select_merged_punctuation_text
+
+        diag = self.diagnostics
+        kept: list[PredictedSubtitle] = []
+        for sub in subs:
+            merged_into = False
+            s_start, s_end = sub.index_start, sub.index_end + 1
+            len_r = max(1, s_end - s_start)
+            for existing in reversed(kept):
+                if existing.zone_index != sub.zone_index:
+                    continue
+                e_start, e_end = existing.index_start, existing.index_end + 1
+                overlap = min(e_end, s_end) - max(e_start, s_start)
+                if overlap <= 0:
+                    continue
+                len_l = max(1, e_end - e_start)
+                overlap_ratio = overlap / min(len_l, len_r)
+                if overlap_ratio < 0.70:
+                    continue
+                text_ok, text_reason = _overlap_text_equivalent(existing.text, sub.text)
+                if not text_ok:
+                    continue
+                rects_l = self._subtitle_line_rects(existing.frames[-1]) if existing.frames else []
+                rects_r = self._subtitle_line_rects(sub.frames[0]) if sub.frames else []
+                spatial_ok, spatial_metrics = utils.punctuation_rects_compatible(rects_l, rects_r)
+                if not spatial_ok:
+                    continue
+
+                seen = {f.start_index: f for f in existing.frames}
+                for f in sub.frames:
+                    seen.setdefault(f.start_index, f)
+                existing.frames = [seen[k] for k in sorted(seen)]
+                zone_obs = (
+                    self.observations.zones[existing.zone_index]
+                    if (self.observations is not None and existing.zone_index < len(self.observations.zones))
+                    else None
+                )
+                paddle = (
+                    self.observations.engine == 'paddleocr'
+                    if self.observations is not None
+                    else any(f.confidence is not None for f in existing.frames)
+                )
+                conf_thresh = self.observations.confidence_threshold if self.observations is not None else 0.75
+                chosen_text, selection_basis = _select_merged_punctuation_text(
+                    existing.frames, zone_obs, conf_thresh, paddle, post_processing,
+                    body=utils.punctuation_stripped_body(existing.text) or utils.punctuation_stripped_body(sub.text),
+                )
+                existing.text = chosen_text
+                if diag is not None and diag.enabled:
+                    diag.log_subtitle_record(
+                        'merge_decision',
+                        stage='overlapping_duplicate_merge_legacy',
+                        phase=_diag_phase,
+                        zone=existing.zone_index,
+                        left_id=diag.get_subtitle_id(existing),
+                        right_id=diag.get_subtitle_id(sub),
+                        accepted=True,
+                        reason='overlapping_duplicate_merged_legacy',
+                        measurements={
+                            'overlap_frames': overlap,
+                            'overlap_ratio': round(overlap_ratio, 4),
+                            'text_match_reason': text_reason,
+                            'spatial_metrics': spatial_metrics,
+                            'merged_text': existing.text,
+                            'text_selection_basis': selection_basis,
+                            'merged_range': [existing.index_start, existing.index_end + 1],
+                        },
+                    )
+                merged_into = True
+                break
+            if not merged_into:
+                kept.append(sub)
+        return kept
 
     def _merge_dual_zone_subtitles(self, subs1: list[PredictedSubtitle], subs2: list[PredictedSubtitle], min_subtitle_duration_sec: float) -> list[PredictedSubtitle]:
         diag = self.diagnostics

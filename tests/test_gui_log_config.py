@@ -8,6 +8,7 @@ import json
 import os
 import pathlib
 import tempfile
+from types import SimpleNamespace
 import unittest
 from typing import Any
 from unittest.mock import patch
@@ -34,6 +35,19 @@ REQUIRED_LOG_LANG_KEYS = (
     'tip_ocr_logs_dir',
     'btn_open_folder',
     'error_log_dir_not_found',
+)
+
+REQUIRED_HAYAI_CLI_LANG_KEYS = (
+    'cli_exporting_hayai_crops',
+    'cli_starting_hayai',
+    'cli_planning_hayai_batches',
+)
+
+REQUIRED_ML_AND_REVIEW_LANG_KEYS = (
+    'chk_use_ml_boundary',
+    'tip_use_ml_boundary',
+    'chk_ass_review_hints',
+    'tip_ass_review_hints',
 )
 
 
@@ -531,6 +545,163 @@ class GuiLogConfigTest(unittest.TestCase):
                 self.assertIn('3', data['tip_log_level'])
                 self.assertIn('3', data['lbl_log_retention_note'])
                 self.assertIn('3', data['tip_log_retention_note'])
+
+                for key in REQUIRED_HAYAI_CLI_LANG_KEYS:
+                    self.assertIn(key, data, f"{path.name} missing key '{key}'")
+                    self.assertIsInstance(data[key], str)
+                    self.assertTrue(data[key].strip(), f"{path.name} empty value for '{key}'")
+                for key in REQUIRED_ML_AND_REVIEW_LANG_KEYS:
+                    self.assertIn(key, data, f"{path.name} missing key '{key}'")
+                    self.assertIsInstance(data[key], str)
+                    self.assertTrue(data[key].strip(), f"{path.name} empty value for '{key}'")
+                self.assertEqual(data['cli_exporting_hayai_crops'].count('{}'), 2)
+                self.assertEqual(data['cli_planning_hayai_batches'].count('{}'), 1)
+
+    def test_run_videocr_parses_hayai_export_and_startup_prompts(self) -> None:
+        import io
+        import queue
+
+        ch_lang = json.loads((LANGUAGES_DIR / 'ch.json').read_text(encoding='utf-8'))
+        old_lang = self.ns.LANG
+        old_queue = self.ns.gui_queue
+        test_queue: queue.Queue[Any] = queue.Queue()
+        lines = [
+            "Exporting Hayai line crops: 0 of 10\n",
+            "Exporting Hayai line crops: 1 of 10\n",
+            "Exporting Hayai line crops: 2 of 10\n",
+            "Exporting Hayai line crops: 10 of 10\n",
+            "Starting Hayai (verifying and loading model)...\n",
+            "Planning Hayai OCR batches for 25 image(s)...\n",
+            "Step 3/3: Performing OCR on image 0 of 25\n",
+        ]
+
+        class _FakeProc:
+            def __init__(self) -> None:
+                self.pid = 12345
+                self.stdout = io.StringIO("".join(lines))
+                self.stderr = io.StringIO("")
+
+            def poll(self) -> int | None:
+                return None
+
+            def wait(self) -> int:
+                return 0
+
+        self.ns.LANG = ch_lang
+        self.ns.gui_queue = test_queue
+        try:
+            with patch('subprocess.Popen', return_value=_FakeProc()):
+                ok = self.ns.run_videocr({'video_path': 'sample.mp4'}, SimpleNamespace(cancelled_by_user=False))
+            self.assertTrue(ok)
+        finally:
+            self.ns.LANG = old_lang
+            self.ns.gui_queue = old_queue
+
+        outputs: list[str] = []
+        smooth_texts: list[str] = []
+        while not test_queue.empty():
+            kind, payload = test_queue.get_nowait()
+            if kind == '-VIDEOCR_OUTPUT-':
+                outputs.append(payload)
+            elif kind == '-PROGRESS-SMOOTH-':
+                smooth_texts.append(payload['text'])
+
+        joined = "".join(outputs)
+        self.assertIn("正在导出 Hayai 无损行图像：0 / 10 (0%)", joined)
+        self.assertIn("正在导出 Hayai 无损行图像：2 / 10 (20%)", joined)
+        self.assertIn("正在导出 Hayai 无损行图像：10 / 10 (100%)", joined)
+        self.assertNotIn("正在导出 Hayai 无损行图像：1 / 10 (10%)", joined)
+        self.assertIn("正在启动 Hayai（校验并加载模型）...", joined)
+        self.assertIn("正在为 25 张图像规划 Hayai OCR 批次...", joined)
+        self.assertIn("正在导出 Hayai 无损行图像：1 / 10 (10%)", smooth_texts)
+        self.assertIn("正在启动 Hayai（校验并加载模型）...", smooth_texts)
+        self.assertIn("正在为 25 张图像规划 Hayai OCR 批次...", smooth_texts)
+
+    def test_ml_boundary_and_ass_review_hints_gui_linkage_and_ini_persistence(self) -> None:
+        defaults = self.ns.get_default_settings()
+        self.assertTrue(defaults['--use_ml_boundary'])
+        self.assertFalse(defaults['--ass_review_hints'])
+        for key in ('--use_ml_boundary', '--ass_review_hints'):
+            self.assertIn(key, self.ns.OCR_SETTINGS_RESET_KEYS)
+            self.assertIn(key, self.ns.KEYS_TO_AUTOSAVE)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = pathlib.Path(tmp)
+            old_cfg = self.ns.CONFIG_FILE
+            old_vid = getattr(self.ns, 'video_path', None)
+            self.ns.CONFIG_FILE = str(tmp_path / 'test_gui_config.ini')
+            self.ns.video_path = str(tmp_path / 'sample.mp4')
+            try:
+                win = _FakeWindow(self.ns)
+                for key, val in (('--use_ml_boundary', True), ('--ass_review_hints', False)):
+                    if key not in win.AllKeysDict:
+                        elem = _FakeElement(val, disabled=True)
+                        win._elements[key] = elem
+                        win.AllKeysDict[key] = elem
+
+                # 1. Default: refine=False, format=srt -> both ML boundary and ASS hints disabled; CLI omits boundary_model & ass_review_hints
+                win['--subtitle_format'].update('srt')
+                win['--refine_subtitle_tracks'].update(False)
+                self.ns.update_fade_controls(win)
+                self.assertTrue(win['--use_ml_boundary'].disabled)
+                self.assertTrue(win['--ass_review_hints'].disabled)
+                vals = win.values_dict()
+                vals['--output'] = str(tmp_path / 'out.srt')
+                args_off, errs_off = self.ns.get_processing_args(vals, win)
+                self.assertIsNone(errs_off)
+                self.assertNotIn('boundary_model', args_off)
+                self.assertNotIn('ass_review_hints', args_off)
+
+                # 2. Check refine=True with format=srt -> ML boundary enabled & active by default; ASS review hints stay disabled
+                win['--refine_subtitle_tracks'].update(True)
+                self.ns.update_fade_controls(win)
+                self.assertFalse(win['--use_ml_boundary'].disabled)
+                self.assertTrue(win['--use_ml_boundary'].get())
+                self.assertTrue(win['--ass_review_hints'].disabled)
+                vals_srt = win.values_dict()
+                vals_srt['--output'] = str(tmp_path / 'out.srt')
+                vals_srt['--ass_review_hints'] = True  # Even if forced, SRT must drop it
+                args_srt, errs_srt = self.ns.get_processing_args(vals_srt, win)
+                self.assertIsNone(errs_srt)
+                self.assertEqual(args_srt['boundary_model'], 'active')
+                self.assertNotIn('ass_review_hints', args_srt)
+                cmd_srt = self.ns.build_cli_command(args_srt)
+                self.assertIn('--boundary_model', cmd_srt)
+                self.assertEqual(cmd_srt[cmd_srt.index('--boundary_model') + 1], 'active')
+
+                # 3. Switch format to ASS -> ASS review hints enabled; enabling it passes --ass_review_hints true
+                win['--subtitle_format'].update('ass')
+                self.ns.update_fade_controls(win)
+                self.assertFalse(win['--ass_review_hints'].disabled)
+                win['--ass_review_hints'].update(True)
+                vals_ass = win.values_dict()
+                vals_ass['--output'] = str(tmp_path / 'out.ass')
+                args_ass, errs_ass = self.ns.get_processing_args(vals_ass, win)
+                self.assertIsNone(errs_ass)
+                self.assertEqual(args_ass['boundary_model'], 'active')
+                self.assertTrue(args_ass['ass_review_hints'])
+
+                # 4. Uncheck --use_ml_boundary -> explicitly sends --boundary_model off
+                win['--use_ml_boundary'].update(False)
+                vals_ml_off = win.values_dict()
+                vals_ml_off['--output'] = str(tmp_path / 'out.ass')
+                args_ml_off, _ = self.ns.get_processing_args(vals_ml_off, win)
+                self.assertEqual(args_ml_off['boundary_model'], 'off')
+
+                # 5. Save & reload INI preserves --use_ml_boundary=False and --ass_review_hints=True (when ASS+refine)
+                self.ns.save_settings(win, win.values_dict())
+                win2 = _FakeWindow(self.ns)
+                for key, val in (('--use_ml_boundary', True), ('--ass_review_hints', False)):
+                    if key not in win2.AllKeysDict:
+                        elem = _FakeElement(val, disabled=True)
+                        win2._elements[key] = elem
+                        win2.AllKeysDict[key] = elem
+                self.ns.load_settings(win2)
+                self.assertFalse(win2['--use_ml_boundary'].get())
+                self.assertTrue(win2['--ass_review_hints'].get())
+            finally:
+                self.ns.CONFIG_FILE = old_cfg
+                self.ns.video_path = old_vid
 
 
 if __name__ == '__main__':

@@ -1,6 +1,6 @@
 # VideOCR-FadeEnhanced · 怎样找出字幕出现和消失的那一帧？
 
-[English](../architecture.md) · [新增功能](features.md) · [命令行](cli.md) · [Hayai](hayai.md) · [诊断日志](diagnostic-logging.md) · [实测](benchmarks.md) · [局限](known-limitations.md)
+[English](../architecture.md) · [新增功能](features.md) · [命令行](cli.md) · [Hayai](hayai.md) · [诊断日志](diagnostic-logging.md) · [实测](benchmarks.md) · [局限](known-limitations.md) · [详尽流程](../workflow_detailed.md)
 
 从一段视频里提取字幕，要回答三个问题。画面里写了什么？这句话从哪一帧开始，到哪一帧结束？如果它是慢慢浮现的，又用了多久才完全显现？
 
@@ -64,8 +64,11 @@ OCR 就是让机器从图片里读出文字。它通常分两步。
 | 笔画周围的背景也在发生类似变化吗？ | 整个镜头一起变亮时，亮度增加未必来自字幕 |
 | 从淡到清晰，笔画是否逐渐增强？ | 连续几帧的变化可以帮助判断最外面那一帧的微弱痕迹 |
 | 镜头是否突然切换了？ | 切镜前后的背景可能完全不同，不能直接沿用原来的判断 |
+| 字幕外侧是不是静态暗背景伪平台？ | 当信号突然跌落并连续几帧保持平坦低值后再跌入纯背景，硬切悬崖保护会及时截断，避免把背景纹理误判成渐变 |
 
 如果第 1 帧能对上多处笔画，第 2、3 帧又在相同位置逐渐增强，而第 0 帧只有背景，就有理由把第 1 帧定为起点。结尾则从清晰画面向后检查。
+
+在规则扫描之后，开启边界恢复时默认还会调用内置的 ~133 KB 轻量级变长 **1D-CNN（时序卷积网络）**。它结合多帧物理信号与邻句情况，联合预测每帧可见概率与真实透明度曲线，并通过物理护栏（禁止误删清晰笔画、禁止扩入纯空白或平坦背景、禁止越过硬切悬崖、不侵占未退让邻句）把关，再用这套透明度曲线辅助 ASS 动画拟合；同时可按需在 ASS 特效栏标出疑似风险条目提示人工复核。
 
 所以，给每句话统一提前或延后几帧很容易出错。有人说话时字幕慢慢浮现，下一句却可能直接跳出来。两句之间还可能真的空了一帧。
 
@@ -126,8 +129,10 @@ OCR 就是让机器从图片里读出文字。它通常分两步。
 
 内部按显示顺序从 0 开始，区间为 `[start, end_exclusive)`，末帧为结束索引减一。用 PTS 与时基换算时间，保留原片偏移，不能用平均帧率替代可变帧间隔。
 
-在 `CLI/videocr/` 下，`video.py` 调度，`frame_change.py` 用积分图求半块步长的最大亮度绝对差均值，`observations.py` 区分代表图与分组成员。开启恢复后，`refinement_frames.py` 回读原帧，`stroke_template.py` 提取局部有符号高通和方向响应，用错位和行外对照排查背景。
+在 `CLI/videocr/` 下，`video.py` 调度，`frame_change.py` 用积分图求半块步长的最大亮度绝对差均值，`observations.py` 区分代表图与分组成员（Step 2b 紧框分组阈值默认 `--tight_ssim_threshold=80`）。开启恢复后，`refinement_frames.py` 回读原帧（`WindowFrames` LRU 缓存上限 `384 MB`），`stroke_template.py` 提取局部有符号高通和方向响应，用错位和行外对照排查背景。
 
-`temporal_refinement.py` 双向扫描，按 PTS 限制弱响应，竞争时通过双模板分离共有和独立笔画，寻找有序交界。标点合并要求正文相同、位置兼容、至少一侧独立时长 ≤300 ms，恢复时还复核笔画，关闭时只处理直接相邻片段。`visibility.py` 用句内稳定平台和句外静区校准，检查趋势、长渐变和单帧边缘。`fade_estimation.py` 区分估计、硬切和未知。
+`temporal_refinement.py` 双向扫描，按 PTS 限制弱响应，通过 `_is_hard_cut_exterior_subplateau()` 拦截硬切外侧静态背景伪平台（`hard_cut_exterior_cliff`），竞争时通过双模板分离共有和独立笔画，寻找有序交界。标点合并要求正文相同、位置兼容、至少一侧独立时长 ≤300 ms，恢复时还复核笔画，关闭时只处理直接相邻片段。`visibility.py` 用句内稳定平台和句外静区校准，检查趋势、长渐变和单帧边缘，并提供 `extract_endpoint_sequence()` 提取按毫秒动态切窗的 22 维时序特征与 10 维静态特征。
 
-`ass_export.py` 以厘秒记录事件、毫秒记录相对动画。多帧线性渐变通过边界与可见度检查时可用 `\fad`，需要保留边缘透明度时可用 `\fade`，非线性变化用 `\alpha` 和分段 `\t`。透明度 0 为不透明，255 为全透明。证据不足时不强加渐变。
+`ml_boundary.py` 提供纯 NumPy 变长膨胀 1D-CNN（`NumpyDilatedTCN`，亦支持 `OnnxDilatedTCN`），支持 `off` / `shadow`（仅记录日志，结果与 `off` 逐字节一致）/ `active` 三档；对 Head 1 概率用 `O(L)` Kadane 算法解码（`decode_optimal_step()`），经风险分（`< 0.92`）、贝叶斯位移对数似然比（`min_shift_llr = 3.0`）、`hard_cut_cliff_expand_veto`、物理一致性护栏（`_check_physical_shift_guardrail()`）及非侵占邻轨切分（`_joint_overlap_split()`）把关。`_assess_track_review_risk()` 综合短残句、规则异常与 active ML 信号评估时间轴风险（`score >= 0.80`）。
+
+`fade_estimation.py` 优先使用 `active` ML 输出的 Head 2 `alpha_hat` 曲线（非线性时提取最多 2 个分段控制点），否则回退至规则可见度轮廓，区分估计、硬切和未知。`ass_export.py` 以厘秒记录事件、毫秒记录相对动画，并通过 `_aligned_fade_in_start_cs()` 统一多帧线性淡入起点厘秒；多帧线性渐变通过边界与可见度检查时可用 `\fad`，非线性变化用 `\alpha` 和分段 `\t`，需要保留边缘透明度或单帧淡变时可用 `\fade`（透明度 0 为不透明，255 为全透明）；开启 `--ass_review_hints` 时由 `format_review_effect()` 向 `Effect` 栏写入复核提示。证据不足时不强加渐变。

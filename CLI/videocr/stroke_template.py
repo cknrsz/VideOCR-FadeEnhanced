@@ -35,6 +35,11 @@ class StrokeResponse:
     weak: float
     level: int
     offset: tuple[int, int] = (0, 0)
+    block_p25: float = 0.0
+    block_p75: float = 0.0
+    block_iqr: float = 0.0
+    block_std: float = 0.0
+    block_min: float = 0.0
 
 
 @dataclass
@@ -82,17 +87,42 @@ class StrokeTemplate:
         scale = np.maximum(.25, self.clear - self.background)
         blocks = (main - self.background) / scale
         noise = self.noise / scale
-        controls = (negative - self.control_center) / scale
-        control = float(np.max(np.median(np.abs(controls[:, valid]), axis=1)))
+        valid_blocks = blocks[valid]
+        nv = int(valid_blocks.size)
+        controls = np.abs((negative - self.control_center) / scale)[:, valid]
+        if nv > 0:
+            controls.sort(axis=1)
+            mid = nv >> 1
+            c_med = controls[:, mid] if (nv & 1) else 0.5 * (controls[:, mid - 1] + controls[:, mid])
+            control = float(c_med.max())
+            n_sorted = np.sort(noise[valid])
+            dynamic_noise = float(4.0 * (n_sorted[mid] if (nv & 1) else 0.5 * (n_sorted[mid - 1] + n_sorted[mid])))
+        else:
+            control = 0.0
+            dynamic_noise = 0.0
         # A local edge can excite one control position. Its influence is bounded,
         # while agreement at the expected location is still required below.
-        dynamic_noise = float(4 * np.median(noise[valid]))
-        conservative = np.count_nonzero(valid) < 3 or self.background_count < 2
+        conservative = nv < 3 or self.background_count < 2
         strong = max(.10 if not conservative else .16, dynamic_noise, .45 * control)
         weak = max(.025 if not conservative else .055, .5 * dynamic_noise, .28 * control)
-        value = float(np.median(blocks[valid]))
+        if nv > 0:
+            sv = np.sort(valid_blocks)
+            mid = nv >> 1
+            value = float(sv[mid] if (nv & 1) else 0.5 * (sv[mid - 1] + sv[mid]))
+            i25 = 0.25 * (nv - 1)
+            f25 = int(i25)
+            block_p25 = float(sv[f25] + (i25 - f25) * (sv[min(f25 + 1, nv - 1)] - sv[f25]))
+            i75 = 0.75 * (nv - 1)
+            f75 = int(i75)
+            block_p75 = float(sv[f75] + (i75 - f75) * (sv[min(f75 + 1, nv - 1)] - sv[f75]))
+            block_iqr = float(block_p75 - block_p25)
+            block_std = float(valid_blocks.std())
+            block_min = float(sv[0])
+        else:
+            value = 0.0
+            block_p25 = block_p75 = block_iqr = block_std = block_min = 0.0
         weak_support = valid & (blocks > np.maximum(weak, 2 * noise))
-        support = float(np.count_nonzero(weak_support) / np.count_nonzero(valid))
+        support = float(np.count_nonzero(weak_support) / nv) if nv > 0 else 0.0
         # One persistently visible line is insufficient to extend a multiline event.
         spatial = self.line[-1] == 0 or np.unique(self.line[weak_support]).size == self.line[-1] + 1
         level = 0
@@ -102,7 +132,41 @@ class StrokeTemplate:
                 level = 2
             elif support >= .58 and (not conservative or value >= .025 + .85 * control):
                 level = 1
-        return StrokeResponse(value, blocks[valid], support, control, dynamic_noise, strong, weak, level)
+        return StrokeResponse(
+            value,
+            valid_blocks,
+            support,
+            control,
+            dynamic_noise,
+            strong,
+            weak,
+            level,
+            block_p25=block_p25,
+            block_p75=block_p75,
+            block_iqr=block_iqr,
+            block_std=block_std,
+            block_min=block_min,
+        )
+
+    def quality_summary(self) -> dict[str, float]:
+        valid = self.valid
+        valid_count = int(np.count_nonzero(valid))
+        scale = np.maximum(.25, self.clear - self.background)
+        if valid_count > 0:
+            scale_median = float(np.median(scale[valid]))
+            noise_median = float(np.median((self.noise / scale)[valid]))
+        else:
+            scale_median = 0.25
+            noise_median = 0.0
+        line_count = int(self.line[-1]) + 1 if len(self.line) else 1
+        return {
+            'valid_block_count': float(valid_count),
+            'clear_count': float(self.clear_count),
+            'background_count': float(self.background_count),
+            'scale_median': scale_median,
+            'noise_median': noise_median,
+            'line_count': float(line_count),
+        }
 
 
 def _project(signal: np.ndarray, weights: np.ndarray, block: np.ndarray, count: int) -> np.ndarray:
@@ -304,10 +368,10 @@ def independent_levels(rects: tuple[Rect, ...], frames: list[np.ndarray]) -> lis
     valid = counts >= 10
     if valid.sum() < max(3, .25 * template.valid.sum()):
         return None
-    scale = np.bincount(blocks, weights=strength[keep] ** 2)[valid]
+    scale = np.bincount(blocks, weights=strength[keep] ** 2, minlength=len(template.valid))[valid]
     levels = []
     for frame in features[2:4]:
         dot = np.sum(frame[keep] * ref[keep], axis=1)
-        votes = np.bincount(blocks, weights=dot)[valid] / scale
+        votes = np.bincount(blocks, weights=dot, minlength=len(template.valid))[valid] / scale
         levels.append(float(np.median(votes)))
     return levels

@@ -55,7 +55,7 @@ def infer(home, job, records, gpu):
     def report(count):
         print(f"Step 3/3: Performing OCR on image {count} of {total}", flush=True)
 
-    report(0)
+    print("Starting Hayai (verifying and loading model)...", flush=True)
     with log.open("wb") as fp:
         proc = subprocess.Popen(
             args,
@@ -67,9 +67,29 @@ def infer(home, job, records, gpu):
         )
         try:
             last = time.monotonic()
-            size = completed = 0
+            size = completed = log_size = 0
+            planned = ocr_started = False
             result = job / "results.jsonl"
+
+            def poll_worker_stages():
+                nonlocal log_size, planned, ocr_started, last
+                if not log.exists() or log.stat().st_size == log_size:
+                    return
+                with log.open("rb") as stream:
+                    stream.seek(log_size)
+                    chunk = stream.read()
+                    log_size = stream.tell()
+                if not planned and b"HAYAI_STAGE:planning_batches" in chunk:
+                    planned = True
+                    last = time.monotonic()
+                    print(f"Planning Hayai OCR batches for {total} image(s)...", flush=True)
+                if not ocr_started and b"HAYAI_STAGE:ocr_started" in chunk:
+                    ocr_started = True
+                    last = time.monotonic()
+                    report(0)
+
             while proc.poll() is None:
+                poll_worker_stages()
                 if result.exists() and result.stat().st_size != size:
                     # The worker flushes one JSON line per crop. Ignore unfinished lines.
                     with result.open("rb") as stream:
@@ -78,11 +98,16 @@ def infer(home, job, records, gpu):
                         size = stream.tell()
                     last = time.monotonic()
                     completed += added
-                    if added and completed < total:
-                        report(completed)
+                    if added:
+                        if not ocr_started:
+                            ocr_started = True
+                            report(0)
+                        if completed < total:
+                            report(completed)
                 if time.monotonic() - last > (300 if gpu else 900):
                     raise TimeoutError("No progress from Hayai worker")
                 time.sleep(0.5)
+            poll_worker_stages()
         finally:
             if proc.poll() is None:
                 proc.kill()
@@ -92,6 +117,8 @@ def infer(home, job, records, gpu):
             f"Hayai worker failed ({proc.returncode}): " + log.read_text("utf8", errors="replace")[-1600:]
         )
     results = read_results(job, records)
+    if not ocr_started:
+        report(0)
     report(total)
     return results
 
@@ -162,15 +189,21 @@ def decide(records, results):
             row["independent_sources"] = len(agreement)
             near = max(row["neighbors"], default=0.0)
             replicated = len(agreement) >= 2 and near > 0.44 and row["strength"] >= 3
-            clear = (
-                near > 0.83
-                and row["strength"] >= 9
-                and row["det_score"] >= 0.61
-                and (len(key) <= 8 or min(row["neighbors"], default=0.0) > 0.78)
-            )
+            clear = near > 0.83 and row["strength"] >= 4 and row["det_score"] >= 0.58
             x, y, r, b = row["core"]
             # Raw decoder evidence is a veto for ambiguous crops only. Never map it to Paddle confidence.
             ambiguity = -(row["raw"]["mean_logp"] or 0.0)
+            high_conf_single = (
+                row["det_score"] >= 0.75
+                and ambiguity <= 0.10
+                and row["strength"] >= 4
+                and near > 0.45
+            )
+            recall_fallback = (
+                row["det_score"] >= 0.55
+                and ambiguity <= 0.25
+                and near > 0.30
+            )
             bucket = int(row["pts_ms"] // 400)
             local = [
                 q
@@ -194,9 +227,17 @@ def decide(records, results):
                 row["decision"] = "point_shape_veto"
             elif (r - x) > max(2.4, 1.8 * len(key)) * (b - y) and ambiguity > 0.09:
                 row["decision"] = "geometry_conflict"
-            elif replicated or clear:
+            elif replicated or clear or high_conf_single or recall_fallback:
                 row["accepted"] = True
-                row["decision"] = "independent" if replicated else "neighbor_strokes"
+                row["decision"] = (
+                    "independent"
+                    if replicated
+                    else "neighbor_strokes"
+                    if clear
+                    else "high_conf_single"
+                    if high_conf_single
+                    else "recall_fallback"
+                )
             else:
                 row["decision"] = "unconfirmed"
 
@@ -300,7 +341,11 @@ def attach(video, records, results):
 def recognize(video, directory, gpu, integrated):
     job = Path(directory) / "hayai_lines"
     job.mkdir(parents=True, exist_ok=False)
-    records = export_lines(video, job, integrated)
+
+    def report_export(done, total):
+        print(f"Exporting Hayai line crops: {done} of {total}", flush=True)
+
+    records = export_lines(video, job, integrated, progress=report_export)
     results = infer(video.rec_model_dir, job, records, gpu)
     video.observations.recognition_images = len(records)
     outputs = attach(video, records, results)

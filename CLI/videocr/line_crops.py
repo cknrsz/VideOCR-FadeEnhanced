@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import struct
+import time
 import zlib
 
 import numpy as np
@@ -368,7 +369,7 @@ def line_records(video, reader, z, event, integrated=True):
         yield meta, _patch(im, extended)
 
 
-def export_lines(video, destination, integrated=True, sources=None):
+def export_lines(video, destination, integrated=True, sources=None, progress=None):
     folder = Path(destination)
     folder.mkdir(exist_ok=True, parents=True)
     zones = [source_zone(z) for z in video.validated_zones]
@@ -378,18 +379,28 @@ def export_lines(video, destination, integrated=True, sources=None):
         for e in zone.recognition.values()
         if sources is None or e.source in sources
     )
+    total = len(events)
+    if progress is not None and total > 0:
+        progress(0, total)
+    step = max(1, total // 50)
+    last_report = time.monotonic()
     records = []
     with (
         WindowFrames(video.path, video.observations, zones) as reader,
         (folder / "requests.jsonl").open("w", encoding="utf8") as fp,
     ):
-        for _, z, event in events:
+        for idx, (_, z, event) in enumerate(events, 1):
             for meta, rgb in line_records(video, reader, z, event, integrated):
                 path = folder / (meta["id"] + ".png")
                 png(path, rgb)
                 meta["path"] = str(path.resolve())
                 fp.write(json.dumps(meta, ensure_ascii=False) + "\n")
                 records.append(meta)
+            if progress is not None:
+                now = time.monotonic()
+                if idx == total or idx % step == 0 or now - last_report >= 0.5:
+                    progress(idx, total)
+                    last_report = now
         (folder / "decode.json").write_text(
             json.dumps(dict(decoded=reader.decoded, converted=reader.converted, peak_cache=reader.peak_cache_bytes))
         )

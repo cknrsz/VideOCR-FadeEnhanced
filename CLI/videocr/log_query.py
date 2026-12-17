@@ -106,6 +106,7 @@ def query_run(
     summary = json.loads(summary_path.read_text(encoding='utf-8')) if summary_path.is_file() else {}
     sub_rows = _read_jsonl(root / 'subtitles.jsonl')
     cand_rows = _read_jsonl(root / 'refinement_candidates.jsonl')
+    ml_rows = _read_jsonl(root / 'ml_endpoints.jsonl')
     obs_rows = _read_jsonl(root / 'observations.jsonl') if frames_detail or frame is not None or frame_range is not None or text else []
 
     exported = [r for r in sub_rows if r.get('record_type') == 'exported_subtitle']
@@ -255,6 +256,15 @@ def query_run(
                         continue
             matched_obs.append(o)
 
+    matched_ml: list[dict[str, Any]] = []
+    if ml_rows:
+        for rec in ml_rows:
+            if target_track_ids and rec.get('track_id') not in target_track_ids:
+                continue
+            if text is not None and text.casefold() not in str(rec.get('text', '')).casefold():
+                continue
+            matched_ml.append(rec)
+
     out: dict[str, Any] = {
         'run_dir': str(root),
         'run_id': summary.get('run_id'),
@@ -266,6 +276,7 @@ def query_run(
         'deletes': deletes,
         'merges': matched_merges,
         'boundary_records': matched_candidates,
+        'ml_endpoints': matched_ml,
         'observations': matched_obs,
     }
     if include_summary or not any([sub_index, sub_id, text, frame_range, time_range_ms, boundary_proposals, rejected_merges, all_merges]):
@@ -304,6 +315,11 @@ def load_run_for_replay(run_dir: str | Path, *, video_path_override: str | None 
     v.start_time_offset_ms = float(state.get('start_time_offset_ms', v.start_time_offset_ms))
     v.avg_frame_duration_ms = float(state.get('avg_frame_duration_ms', 0.0))
     v.refine_subtitle_tracks = bool(cfg.get('refine_subtitle_tracks', True))
+    raw_bm = cfg.get('boundary_model')
+    bm_mode = str(raw_bm).strip().lower() if raw_bm else 'off'
+    v.boundary_model = bm_mode if bm_mode in ('off', 'shadow', 'active') else 'off'
+    raw_bm_path = cfg.get('boundary_model_path')
+    v.boundary_model_path = str(raw_bm_path) if raw_bm_path else None
 
     conf_ratio = float(state.get('conf_threshold', cfg.get('conf_threshold', 75))) / 100.0
     engine = state.get('engine', models.get('effective_rec_engine', 'paddleocr'))
@@ -370,6 +386,8 @@ def replay_run(
     refine: bool | None = None,
     animate: bool | None = None,
     subtitle_format: str | None = None,
+    boundary_model: str | None = None,
+    ass_review_hints: bool | None = None,
     compare: bool = True,
 ) -> dict[str, Any]:
     """Re-run subtitle generation, refinement, and export offline from an enhanced log run."""
@@ -382,6 +400,12 @@ def replay_run(
         'ass' if str(cfg.get('output_path', '')).lower().endswith('.ass') else 'srt'
     )
     est_anim = bool(cfg.get('restore_fade_animation', False)) if animate is None else animate
+    eff_boundary_model = (
+        v.boundary_model if boundary_model is None else str(boundary_model).strip().lower()
+    )
+    eff_review_hints = (
+        bool(cfg.get('ass_review_hints', False)) if ass_review_hints is None else bool(ass_review_hints)
+    )
     content = v.get_subtitles(
         int(cfg.get('sim_threshold', 80)),
         float(cfg.get('max_merge_gap_sec', 0.1)),
@@ -391,6 +415,8 @@ def replay_run(
         cfg.get('subtitle_alignments') or [None, None],
         subtitle_format=fmt,
         restore_fade_animation=est_anim if fmt == 'ass' and v.refine_subtitle_tracks else False,
+        ass_review_hints=eff_review_hints,
+        boundary_model=eff_boundary_model,
     )
     replayed = [
         {
@@ -435,6 +461,8 @@ def replay_run(
         'subtitle_format': fmt,
         'refine_subtitle_tracks': v.refine_subtitle_tracks,
         'restore_fade_animation': est_anim,
+        'boundary_model': v.boundary_model,
+        'ass_review_hints': eff_review_hints,
         'replayed_count': len(replayed),
         'comparison': diff_report,
         'content': content,

@@ -347,6 +347,17 @@ def copy_model_notices(source: Path, destination: Path) -> None:
         shutil.copy2(source / name, destination / name)
 
 
+def copy_boundary_model(source: Path, destination: Path) -> None:
+    """Bundle frozen 1D-CNN boundary/alpha weights into <destination>/models/boundary_tcn_v1.npz."""
+    src_weights = source / "models" / "boundary_tcn_v1.npz"
+    if not src_weights.is_file():
+        raise FileNotFoundError(f"Missing frozen boundary model weights: {src_weights}")
+    dst_dir = destination / "models"
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(src_weights, dst_dir / "boundary_tcn_v1.npz")
+    print(f"Bundled boundary model '{src_weights.name}' into '{dst_dir / src_weights.name}'")
+
+
 def package_target(build_target: str, args: argparse.Namespace, releases_dir: Path, base_gui_dist: Path | None, base_cli_dist: Path, paddle_version: str, chrome_lens_version: str) -> None:
     """Packages a single distribution for the specified target using pre-compiled files."""
 
@@ -405,6 +416,7 @@ def package_target(build_target: str, args: argparse.Namespace, releases_dir: Pa
     extract_archive(chrome_lens_archive_path, temp_cli_dist)
 
     copy_model_notices(Path.cwd(), temp_cli_dist)
+    copy_boundary_model(Path.cwd(), temp_cli_dist)
     # Bundle PP-OCRv6_manga detection and recognition models into support files
     manga_src_root = Path("models/PP-OCRv6_manga")
     support_root = temp_cli_dist / "PaddleOCR.PP-OCRv6.support.files"
@@ -577,12 +589,17 @@ def hayai_gpu_build(args: argparse.Namespace) -> None:
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(model, target)
         copy_model_notices(source, stage)
+        copy_boundary_model(source, stage)
         if not args.notices:
             raise ValueError("Provide the reviewed runtime license directory with --notices")
         shutil.copytree(args.notices, stage / "licenses")
         (stage / "portable_mode.txt").touch()
         stage.rename(release)
-        package_hayai(runtime, release.parent)
+        existing_hayai = [release.parent / f"VideOCR-FadeEnhanced-v{APP_VERSION}-Hayai-{i}.zip" for i in (1, 2, 3)]
+        if all(path.is_file() for path in existing_hayai):
+            print("Reusing existing Hayai ZIP archives:", ", ".join(p.name for p in existing_hayai))
+        else:
+            package_hayai(runtime, release.parent)
         create_windows_installer(release, args)
         if args.archive.lower() == "true":
             archive = release.with_name(release.name + "-portable.7z")
@@ -594,6 +611,7 @@ def hayai_gpu_build(args: argparse.Namespace) -> None:
         if path.is_file():
             shutil.copy2(path,stage/'hayai'/path.name)
     copy_model_notices(source, stage)
+    copy_boundary_model(source, stage)
     shutil.copy2(source/'Hayai-Timing.cmd', stage/'Hayai-Timing.cmd')
     shutil.copy2(source/'docs'/'zh'/'hayai.md',stage/'Hayai.md')
     (stage/'portable_mode.txt').touch()

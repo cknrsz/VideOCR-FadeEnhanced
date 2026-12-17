@@ -533,6 +533,7 @@ class DiagnosticLogger:
         self._subtitles_stream: _JsonlStream | None = None
         self._candidates_stream: _JsonlStream | None = None
         self._observations_stream: _JsonlStream | None = None
+        self._ml_stream: _JsonlStream | None = None
 
         self.summary: dict[str, Any] = {
             'log_format_version': LOG_FORMAT_VERSION,
@@ -559,6 +560,7 @@ class DiagnosticLogger:
             },
             'video': {},
             'models': {},
+            'ml_boundary': {},
             'effective_config': {},
             'performance': {},
             'counts': {
@@ -721,6 +723,11 @@ class DiagnosticLogger:
             return
         self.summary['export'].update(export_info)
 
+    def set_ml_boundary_summary(self, ml_info: dict[str, Any]) -> None:
+        if not self.enabled:
+            return
+        self.summary['ml_boundary'].update(ml_info)
+
     def log_event(self, stage: str, event_name: str, **data: Any) -> None:
         if not self.enabled or self._events_stream is None:
             return
@@ -775,6 +782,16 @@ class DiagnosticLogger:
         self._observations_stream.write({'record_type': record_type, **data})
         self._write_ms += (time.perf_counter() - t0) * 1000
 
+    def log_ml_endpoint_packet(self, payload: dict[str, Any]) -> None:
+        """Optionally write an ML endpoint feature/inference diagnostic record (lazy stream)."""
+        if not self.enabled or self.run_dir is None:
+            return
+        if self._ml_stream is None:
+            self._ml_stream = _JsonlStream(self.run_dir / 'ml_endpoints.jsonl', self._warn)
+        t0 = time.perf_counter()
+        self._ml_stream.write({'record_type': 'ml_endpoint', **payload})
+        self._write_ms += (time.perf_counter() - t0) * 1000
+
     def _write_summary_file(self) -> None:
         if self.run_dir is None:
             return
@@ -812,12 +829,15 @@ class DiagnosticLogger:
             self.summary['performance']['peak_rss_bytes'] = rss
 
         stream_stats = {}
-        for name, stream in (
+        stream_pairs: list[tuple[str, _JsonlStream | None]] = [
             ('events', self._events_stream),
             ('subtitles', self._subtitles_stream),
             ('refinement_candidates', self._candidates_stream),
             ('observations', self._observations_stream),
-        ):
+        ]
+        if self._ml_stream is not None:
+            stream_pairs.append(('ml_endpoints', self._ml_stream))
+        for name, stream in stream_pairs:
             if stream is not None:
                 stream.flush()
                 stream_stats[name] = {

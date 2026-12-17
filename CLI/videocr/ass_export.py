@@ -10,6 +10,30 @@ from typing import Any
 
 from .models import PredictedSubtitle
 
+REVIEW_EFFECT_TEXT = '建议复核时间轴'
+REVIEW_EFFECT_OPEN = '待复核(入场)'
+REVIEW_EFFECT_CLOSE = '待复核(出场)'
+REVIEW_EFFECT_BOTH = '待复核(入场+出场)'
+REVIEW_EFFECT_SHORT = '待复核(短残句)'
+
+
+def format_review_effect(sub: PredictedSubtitle) -> str:
+    """Format ASS Effect column review hint from review_flag and review_reasons."""
+    if not getattr(sub, 'review_flag', False):
+        return ''
+    reasons = tuple(getattr(sub, 'review_reasons', ()) or ())
+    if 'short_residual_fragment' in reasons:
+        return REVIEW_EFFECT_SHORT
+    has_open = any(str(r).startswith('open:') for r in reasons)
+    has_close = any(str(r).startswith('close:') for r in reasons)
+    if has_open and has_close:
+        return REVIEW_EFFECT_BOTH
+    if has_open:
+        return REVIEW_EFFECT_OPEN
+    if has_close:
+        return REVIEW_EFFECT_CLOSE
+    return REVIEW_EFFECT_TEXT
+
 
 def select_format(path: str | PathLike[str], subtitle_format: str | None) -> str:
     format_name = subtitle_format if subtitle_format is not None else ('ass' if fspath(path).lower().endswith('.ass') else 'srt')
@@ -49,6 +73,31 @@ def _frame_safe_cs(ms: float, *, tick: float | None = None, previous_ms: float |
 def _alpha_byte(visibility: float) -> int:
     vis = max(0.02, min(1.0, float(visibility)))
     return min(245, max(0, round(255.0 * (1.0 - vis))))
+
+
+def _aligned_fade_in_start_cs(
+    fi: Any,
+    start_ms: float,
+    base_start_cs: int,
+    prev_end_cs: int,
+    prev_frame_ms: float | None,
+) -> int:
+    """Compute a consistent, frame-safe fade-in Start centisecond across all ASS animation branches.
+
+    For multi-frame fade-ins with a known invisible preceding frame, extrapolate the zero-opacity
+    origin inside (prev_frame_ms, start_ms] while staying >= prev_end_cs and strictly after
+    prev_frame_ms so neither the preceding invisible frame nor any touching cut is altered.
+    """
+    if fi is None or fi.frame_count < 2 or prev_frame_ms is None or fi.transition_ms is None:
+        return base_start_cs
+    v0 = float(fi.initial_visibility if fi.initial_visibility is not None else 0.0)
+    if v0 >= 0.90 or fi.transition_ms <= start_ms:
+        return base_start_cs
+    min_safe_cs = max(prev_end_cs, math.floor((prev_frame_ms + 1e-4) / 10.0) + 1)
+    if min_safe_cs >= base_start_cs:
+        return base_start_cs
+    t_zero = start_ms - v0 * (fi.transition_ms - start_ms) / max(0.05, 1.0 - v0)
+    return min(base_start_cs, max(min_safe_cs, round(t_zero / 10.0)))
 
 
 def _build_animation_tags(
@@ -105,6 +154,12 @@ def _build_animation_tags(
         if end_excl_idx - 1 in frame_timestamps:
             last_frame_ms = frame_timestamps[end_excl_idx - 1] - start_time_offset_ms
 
+    # Unified frame-safe fade-in Start centisecond shared across Branches 1, 2, and 3
+    aligned_start_cs = (
+        _aligned_fade_in_start_cs(fi, start_ms, base_start_cs, prev_end_cs, prev_frame_ms)
+        if has_in else base_start_cs
+    )
+
     # Branch 1: Prefer clean \fad when both active transitions are multi-frame linear
     # and libass rendering closely matches first/last visible frame opacity without encroaching.
     fad_ok = True
@@ -124,8 +179,7 @@ def _build_animation_tags(
                 fad_ok = False
                 fad_veto.append(f'in_v0_or_transition(v0={v0:.3f})')
             else:
-                t_zero = start_ms - v0 * (fi.transition_ms - start_ms) / max(0.05, 1.0 - v0)
-                cand = min(base_start_cs, max(min_safe_cs, round(t_zero / 10.0)))
+                cand = aligned_start_cs
                 t_in = max(1, round(fi.transition_ms - cand * 10))
                 rendered_v0 = (math.floor(start_ms + 1e-4) - cand * 10) / t_in
                 if cand < min_safe_cs or rendered_v0 < max(0.04, 0.55 * v0) or abs(rendered_v0 - v0) > 0.12:
@@ -160,8 +214,9 @@ def _build_animation_tags(
                 anim_diag.update(branch='fad', reason='clean_linear_fad', t_in=t_in_fad, t_out=t_out_fad, cand_start_cs=cand_start_cs)
             return cand_start_cs, base_end_cs, f'\\fad({t_in_fad},{t_out_fad})'
 
-    # Keep exact base_start_cs and base_end_cs to protect touching cuts and frame counts.
-    start_cs, end_cs = base_start_cs, base_end_cs
+    # Use the same frame-safe fade-in Start centisecond as Branch 1 (always strictly inside
+    # (prev_frame_ms, start_ms] and >= prev_end_cs, keeping touching cuts and 1-frame fades exact).
+    start_cs, end_cs = aligned_start_cs, base_end_cs
     s_ms = start_cs * 10
     dur_ms = (end_cs - start_cs) * 10
     if dur_ms <= 0:
@@ -169,9 +224,15 @@ def _build_animation_tags(
             anim_diag.update(branch='none', reason='non_positive_duration', fad_veto=fad_veto)
         return start_cs, end_cs, ''
 
-    # Branch 2: Piecewise \alpha + \t when either active transition is nonlinear
-    in_nonlin = has_in and fi is not None and fi.kind == 'nonlinear' and fi.midpoint_ms is not None and fi.midpoint_visibility is not None
-    out_nonlin = has_out and fo is not None and fo.kind == 'nonlinear' and fo.midpoint_ms is not None and fo.midpoint_visibility is not None
+    # Branch 2: Piecewise \alpha + \t when either active transition is nonlinear (supports 2-3 segments via control_points)
+    in_ctrl = tuple(fi.control_points) if (has_in and fi is not None and getattr(fi, 'control_points', ())) else ()
+    out_ctrl = tuple(fo.control_points) if (has_out and fo is not None and getattr(fo, 'control_points', ())) else ()
+    in_nonlin = has_in and fi is not None and fi.kind == 'nonlinear' and (
+        bool(in_ctrl) or (fi.midpoint_ms is not None and fi.midpoint_visibility is not None)
+    )
+    out_nonlin = has_out and fo is not None and fo.kind == 'nonlinear' and (
+        bool(out_ctrl) or (fo.midpoint_ms is not None and fo.midpoint_visibility is not None)
+    )
     if in_nonlin or out_nonlin:
         parts: list[str] = []
         t_cur = 0
@@ -181,11 +242,23 @@ def _build_animation_tags(
             t1 = max(0, min(dur_ms - 1, math.ceil(start_ms - s_ms - 1e-4)))
             t2 = max(t1 + 1, min(dur_ms, math.floor(fi.transition_ms - s_ms + 1e-4)))
             parts.append(f'\\alpha&H{a1:02X}&')
-            if in_nonlin and fi.midpoint_ms is not None and fi.midpoint_visibility is not None:
-                tm = max(t1 + 1, min(t2 - 1, round(fi.midpoint_ms - s_ms)))
-                am = _alpha_byte(fi.midpoint_visibility)
-                if t1 < tm < t2:
-                    parts.append(f'\\t({t1},{tm},\\alpha&H{am:02X}&)\\t({tm},{t2},\\alpha&H00&)')
+            if in_nonlin:
+                raw_pts = in_ctrl if in_ctrl else ((fi.midpoint_ms, fi.midpoint_visibility),)
+                knots: list[tuple[int, int]] = []
+                prev_t = t1
+                for pt_ms, pt_vis in raw_pts:
+                    if pt_ms is None or pt_vis is None:
+                        continue
+                    tk = max(prev_t + 1, min(t2 - 1, round(pt_ms - s_ms)))
+                    if prev_t < tk < t2:
+                        knots.append((tk, _alpha_byte(pt_vis)))
+                        prev_t = tk
+                if knots:
+                    seg_start = t1
+                    for tk, ak in knots:
+                        parts.append(f'\\t({seg_start},{tk},\\alpha&H{ak:02X}&)')
+                        seg_start = tk
+                    parts.append(f'\\t({seg_start},{t2},\\alpha&H00&)')
                 else:
                     parts.append(f'\\t({t1},{t2},\\alpha&H00&)')
             else:
@@ -197,17 +270,35 @@ def _build_animation_tags(
             t3 = max(t_cur, min(dur_ms - 1, math.ceil(fo.transition_ms - s_ms - 1e-4)))
             ref_last = last_frame_ms if last_frame_ms is not None else (end_ms - 1.0)
             t4 = max(t3 + 1, min(dur_ms, math.floor(ref_last - s_ms + 1e-4)))
-            if out_nonlin and fo.midpoint_ms is not None and fo.midpoint_visibility is not None:
-                tm = max(t3 + 1, min(t4 - 1, round(fo.midpoint_ms - s_ms)))
-                am = _alpha_byte(fo.midpoint_visibility)
-                if t3 < tm < t4:
-                    parts.append(f'\\t({t3},{tm},\\alpha&H{am:02X}&)\\t({tm},{t4},\\alpha&H{a3:02X}&)')
+            if out_nonlin:
+                raw_pts = out_ctrl if out_ctrl else ((fo.midpoint_ms, fo.midpoint_visibility),)
+                knots = []
+                prev_t = t3
+                for pt_ms, pt_vis in raw_pts:
+                    if pt_ms is None or pt_vis is None:
+                        continue
+                    tk = max(prev_t + 1, min(t4 - 1, round(pt_ms - s_ms)))
+                    if prev_t < tk < t4:
+                        knots.append((tk, _alpha_byte(pt_vis)))
+                        prev_t = tk
+                if knots:
+                    seg_start = t3
+                    for tk, ak in knots:
+                        parts.append(f'\\t({seg_start},{tk},\\alpha&H{ak:02X}&)')
+                        seg_start = tk
+                    parts.append(f'\\t({seg_start},{t4},\\alpha&H{a3:02X}&)')
                 else:
                     parts.append(f'\\t({t3},{t4},\\alpha&H{a3:02X}&)')
             else:
                 parts.append(f'\\t({t3},{t4},\\alpha&H{a3:02X}&)')
         if anim_diag is not None:
-            anim_diag.update(branch='nonlinear_alpha_t', reason='nonlinear_piecewise', fad_veto=fad_veto)
+            anim_diag.update(
+                branch='nonlinear_alpha_t',
+                reason='nonlinear_piecewise',
+                fad_veto=fad_veto,
+                in_control_points=len(in_ctrl),
+                out_control_points=len(out_ctrl),
+            )
         return start_cs, end_cs, ''.join(parts)
 
     # Branch 3: Standard \fade(a1, 0, a3, t1, t2, t3, t4) preserves non-zero first/last frames
@@ -238,7 +329,8 @@ def render_ass(subtitles: list[PredictedSubtitle], get_times: Callable[[Predicte
                width: int, height: int, zones: list[dict[str, Any]], alignments: list[str | None],
                animate: bool, *, frame_timestamps: dict[int, float] | None = None,
                start_time_offset_ms: float = 0.0, time_base: str | None = None,
-               diag_records: list[dict[str, Any]] | None = None) -> str:
+               diag_records: list[dict[str, Any]] | None = None,
+               include_review_hints: bool = True) -> str:
     font_size = max(12, round(height * .055))
     margin = max(8, round(height * .035))
     lines = [
@@ -314,7 +406,9 @@ def render_ass(subtitles: list[PredictedSubtitle], get_times: Callable[[Predicte
             anim_diag.update(branch='disabled', reason='restore_fade_animation_off')
         prev_end_by_zone[zone] = end
         text = ('{' + tags + '}' if tags else '') + _escape(sub.text)
-        dialogue_line = f'Dialogue: 0,{_timestamp(start)},{_timestamp(end)},Default,,0,0,0,,{text}'
+        review_flagged = bool(getattr(sub, 'review_flag', False))
+        effect = format_review_effect(sub) if include_review_hints else ''
+        dialogue_line = f'Dialogue: 0,{_timestamp(start)},{_timestamp(end)},Default,,0,0,0,{effect},{text}'
         lines.append(dialogue_line)
         if diag_records is not None:
             raw_start_floor_cs = max(0, math.floor((start_ms + 1e-4) / 10.0))
@@ -337,6 +431,11 @@ def render_ass(subtitles: list[PredictedSubtitle], get_times: Callable[[Predicte
                 'quant_err_end_ms': round(end * 10.0 - end_ms, 4),
                 'anim_tags': anim_tags,
                 'animation_decision': anim_diag,
+                'effect': effect,
+                'review_flagged': review_flagged,
+                'review_hint_written': bool(effect),
+                'review_reasons': list(getattr(sub, 'review_reasons', ()) or ()),
+                'review_score': round(float(getattr(sub, 'review_score', 0.0)), 4),
                 'exported_line': dialogue_line,
             })
     return '\n'.join(lines) + '\n'

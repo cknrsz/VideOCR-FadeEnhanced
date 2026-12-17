@@ -185,6 +185,9 @@
     "cli_starting_lens": "Google Lens CLIを開始しています...",
     "lbl_frame": "フレーム",
     "cli_starting_paddleocr": "PaddleOCRを開始しています...",
+    "cli_exporting_hayai_crops": "Hayai 用の行画像を書き出しています: {} / {}",
+    "cli_starting_hayai": "Hayai を起動しています（モデルの検証と読み込み中）...",
+    "cli_planning_hayai_batches": "{} 枚の画像の Hayai OCR バッチを計画しています...",
     "cli_generating_subs": "字幕を生成しています...",
     "log_reached_end": "終了時間に達しました。停止します。",
     "cli_note_lens_no_rec_images": "注意: Google LensはまだOCR画像の保存に対応していません。検出画像のみ保存されます。",
@@ -274,5 +277,9 @@
     "lbl_ocr_logs_dir": "OCR ログ出力ディレクトリ:",
     "tip_ocr_logs_dir": "OCR 診断ログが保存されるルートフォルダです。\n完了した直近 3 件の実行のみが自動保持されます。「OCR 診断ログを保存」を有効にしない限り無効です。",
     "btn_open_folder": "開く",
-    "error_log_dir_not_found": "ログディレクトリがまだ存在しません:\n{}"
+    "error_log_dir_not_found": "ログディレクトリがまだ存在しません:\n{}",
+    "chk_use_ml_boundary": "機械学習による境界精密化を使用 (1D-CNN)",
+    "tip_use_ml_boundary": "字幕境界復元が有効な場合、デフォルトでオンになります。内蔵1D-CNNモデルでフェード・ハードカット境界を補正します。",
+    "chk_ass_review_hints": "ASSのEffect欄にタイムライン確認ヒントを記載 (ASS専用)",
+    "tip_ass_review_hints": "ASS形式と字幕境界復元が有効な場合のみ選択可能。要確認の字幕行のEffect欄に目印を書き込みます。"
 }

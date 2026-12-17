@@ -127,6 +127,9 @@ class PredictedSubtitle:
         self.visible_end_exclusive: float | None = None
         self.fade_in: FadeEstimate | None = None
         self.fade_out: FadeEstimate | None = None
+        self.review_flag: bool = False
+        self.review_reasons: tuple[str, ...] = ()
+        self.review_score: float = 0.0
 
         if self.frames:
             self.text = max(self.frames, key=lambda f: f.confidence or 0.).text

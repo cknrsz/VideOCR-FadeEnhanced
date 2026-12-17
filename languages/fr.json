@@ -185,6 +185,9 @@
     "cli_starting_lens": "Démarrage du CLI Google Lens...",
     "lbl_frame": "Image",
     "cli_starting_paddleocr": "Démarrage de PaddleOCR...",
+    "cli_exporting_hayai_crops": "Exportation des découpes de lignes Hayai : {} / {}",
+    "cli_starting_hayai": "Démarrage de Hayai (vérification et chargement du modèle)...",
+    "cli_planning_hayai_batches": "Planification des lots OCR Hayai pour {} image(s)...",
     "cli_generating_subs": "Génération des sous-titres...",
     "log_reached_end": "Heure de fin atteinte. Arrêt.",
     "cli_note_lens_no_rec_images": "Remarque : Google Lens ne prend pas encore en charge l'enregistrement des images OCR ; seules les images de détection seront enregistrées.",
@@ -274,5 +277,9 @@
     "lbl_ocr_logs_dir": "Répertoire de sortie des journaux OCR :",
     "tip_ocr_logs_dir": "Dossier racine où sont enregistrés les journaux de diagnostic OCR.\nNe conserve automatiquement que les 3 dernières exécutions terminées. Désactivé sauf si « Enregistrer les journaux de diagnostic OCR » est activé.",
     "btn_open_folder": "Ouvrir",
-    "error_log_dir_not_found": "Le répertoire des journaux n'existe pas encore :\n{}"
+    "error_log_dir_not_found": "Le répertoire des journaux n'existe pas encore :\n{}",
+    "chk_use_ml_boundary": "Utiliser l'affinage ML des frontières (1D-CNN)",
+    "tip_use_ml_boundary": "Activé par défaut avec la récupération des frontières. Utilise le modèle 1D-CNN intégré pour affiner les débuts et fins.",
+    "chk_ass_review_hints": "Marquer les indices de révision dans la colonne Effect ASS (ASS uniquement)",
+    "tip_ass_review_hints": "Sélectionnez ASS et activez la récupération des frontières pour signaler les lignes suspectes dans la colonne Effect."
 }

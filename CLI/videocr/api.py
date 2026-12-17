@@ -7,7 +7,13 @@ from pathlib import Path
 from . import utils
 from .ass_export import select_format
 from .diagnostics import DiagnosticLogger, resolve_log_level
-from .frame_change import DEFAULT_BLOCK_SIZE, DEFAULT_FRAME_CHANGE_METHOD, DEFAULT_MAE_THRESHOLD
+from .frame_change import (
+    DEFAULT_BLOCK_SIZE,
+    DEFAULT_FRAME_CHANGE_METHOD,
+    DEFAULT_MAE_THRESHOLD,
+    DEFAULT_SSIM_THRESHOLD,
+    DEFAULT_TIGHT_BOX_SSIM_THRESHOLD,
+)
 from .video import Video
 
 
@@ -15,15 +21,18 @@ def save_subtitles_to_file(
         video_path: str, file_path: str | PathLike[str] = 'subtitle.srt', ocr_engine: str = 'google_lens', lang: str = 'en',
         time_start: str = '0:00', time_end: str = '', conf_threshold: int = 75, sim_threshold: int = 80, max_merge_gap_sec: float = 0.1,
         use_fullframe: bool = False, use_gpu: bool = False, use_angle_cls: bool = False, use_server_model: bool = False,
-        brightness_threshold: int | None = None, ssim_threshold: int = 94, subtitle_position: str = "center", frames_to_skip: int = 1,
+        brightness_threshold: int | None = None, ssim_threshold: int = DEFAULT_SSIM_THRESHOLD, subtitle_position: str = "center", frames_to_skip: int = 1,
         crop_zones: list[dict[str, int]] | None = None, ocr_image_max_width: int = 720, disable_stitching: bool = False, post_processing: bool = False,
         min_subtitle_duration_sec: float = 0.2, normalize_to_simplified_chinese: bool = True, subtitle_alignments: list[str | None] | None = None,
         save_ocr_images: bool = False, ocr_images_output_dir: str = 'ocr_images', *,
         frame_change_method: str = DEFAULT_FRAME_CHANGE_METHOD, block_size: int = DEFAULT_BLOCK_SIZE,
-        mae_threshold: float = DEFAULT_MAE_THRESHOLD, subtitle_format: str | None = None,
+        mae_threshold: float = DEFAULT_MAE_THRESHOLD, tight_ssim_threshold: int = DEFAULT_TIGHT_BOX_SSIM_THRESHOLD,
+        subtitle_format: str | None = None,
         refine_subtitle_tracks: bool = False, restore_fade_animation: bool = False,
+        ass_review_hints: bool = False,
         refinement_debug: str | None = None, det_model: str | None = None, rec_model: str | None = None,
-        log_level: str | None = None, log_dir: str | None = None) -> None:
+        log_level: str | None = None, log_dir: str | None = None,
+        boundary_model: str = 'off', boundary_model_path: str | None = None) -> None:
 
     subtitle_format = select_format(file_path, subtitle_format)
     if restore_fade_animation and (subtitle_format != 'ass' or not refine_subtitle_tracks):
@@ -115,6 +124,7 @@ def save_subtitles_to_file(
                     'use_server_model': use_server_model,
                     'brightness_threshold': brightness_threshold,
                     'ssim_threshold': ssim_threshold,
+                    'tight_ssim_threshold': tight_ssim_threshold,
                     'frame_change_method': frame_change_method,
                     'block_size': block_size,
                     'mae_threshold': mae_threshold,
@@ -129,7 +139,10 @@ def save_subtitles_to_file(
                     'subtitle_alignments': subtitle_alignments,
                     'refine_subtitle_tracks': refine_subtitle_tracks,
                     'restore_fade_animation': restore_fade_animation,
+                    'ass_review_hints': ass_review_hints,
                     'refinement_debug': refinement_debug,
+                    'boundary_model': boundary_model,
+                    'boundary_model_path': boundary_model_path,
                     'log_level': effective_log_level,
                     'log_dir': effective_log_dir,
                     'save_ocr_images_arg': save_ocr_images,
@@ -146,6 +159,7 @@ def save_subtitles_to_file(
                 frames_to_skip, crop_zones, ocr_image_max_width, disable_stitching,
                 normalize_to_simplified_chinese, save_ocr_images, effective_log_dir,
                 frame_change_method=frame_change_method, block_size=block_size, mae_threshold=mae_threshold,
+                tight_ssim_threshold=tight_ssim_threshold,
                 refine_subtitle_tracks=refine_subtitle_tracks, refinement_debug=refinement_debug,
                 rec_model=rec_model if ocr_engine == "paddleocr" else None,
                 log_level=effective_log_level, log_dir=effective_log_dir, _diagnostics=diag_logger
@@ -158,7 +172,9 @@ def save_subtitles_to_file(
             sys.exit(1)
 
         subtitles = v.get_subtitles(sim_threshold, max_merge_gap_sec, lang, post_processing, min_subtitle_duration_sec, subtitle_alignments,
-                                    subtitle_format=subtitle_format, restore_fade_animation=restore_fade_animation)
+                                    subtitle_format=subtitle_format, restore_fade_animation=restore_fade_animation,
+                                    ass_review_hints=ass_review_hints,
+                                    boundary_model=boundary_model, boundary_model_path=boundary_model_path)
 
         with open(file_path, 'w+', encoding='utf-8') as f:
             f.write(subtitles)

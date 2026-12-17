@@ -1,6 +1,6 @@
 # VideOCR-FadeEnhanced · Command-line guide
 
-[中文](zh/cli.md) · [Features](features.md) · [Architecture](architecture.md) · [Hayai](hayai.md) · [Diagnostics](diagnostic-logging.md) · [Benchmarks](benchmarks.md) · [Limitations](known-limitations.md)
+[中文](zh/cli.md) · [Features](features.md) · [Architecture](architecture.md) · [Hayai](hayai.md) · [Diagnostics](diagnostic-logging.md) · [Benchmarks](benchmarks.md) · [Limitations](known-limitations.md) · [Workflow](workflow_detailed.en.md)
 
 From a prepared Windows portable directory use PowerShell and keep all helper programs and models alongside the CLI. Run `.\videocr-cli.exe -h` or `--help`. For source help see [environment setup](benchmarks.md) and [the parser](../CLI/videocr_cli.py). On Linux substitute `./videocr-cli.bin` and native paths. The Dockerfile is for local builds. Upstream images do not represent this fork. Enhanced Linux and container builds are unverified.
 
@@ -48,7 +48,7 @@ The crop examples assume 1920×1080. Adjust all four coordinates per zone. The J
 
 ## Options and defaults
 
-Use `true` or `false`. Only the two recovery switches accept a missing value, interpreted as true. CLI defaults are independent of GUI settings.
+Use `true` or `false`. Only the three recovery and ASS hint switches (`--refine_subtitle_tracks`, `--restore_fade_animation`, `--ass_review_hints`) accept a missing value, interpreted as true. CLI defaults are independent of GUI settings (for instance, both CLI and GUI default `--frames_to_skip` to `1` and `--ssim_threshold` to `90`, while the GUI defaults to `block_mae`, `ocr_image_max_width=1500`, `max_merge_gap=0.2`, and `min_subtitle_duration=0`).
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -68,9 +68,10 @@ Use `true` or `false`. Only the two recovery switches accept a missing value, in
 | `--crop_x2`, `--crop_y2`, `--crop_width2`, `--crop_height2` | unset | Same for zone two. Both zones share models and language |
 | `--subtitle_position` | center | center, left or right sample 30% of the width. Use any to sample the entire region |
 | `--subtitle_alignment`, `--subtitle_alignment2` | unset | Output placement per zone. Combine top, middle or bottom with left, center or right using a hyphen. Prefer ASS |
-| `--frames_to_skip` | 1 | Nonnegative count between samples. Zero still allows filtering and grouping |
+| `--frames_to_skip` | 1 | Nonnegative count between samples (both CLI and GUI default to 1). Zero still allows filtering and grouping |
 | `--frame_change_method` | ssim | ssim or block_mae |
-| `--ssim_threshold` | 94 | Integer 0–100. Higher retains more frames. 100 disables initial SSIM filtering |
+| `--ssim_threshold` | 90 | Integer 0–100. Higher retains more frames. 100 disables initial SSIM filtering |
+| `--tight_ssim_threshold` | 80 | Integer 0–100. Step 2b tight-box SSIM threshold for recognition grouping |
 | `--block_size` | 8 | Positive integer side length in pixels for block_mae |
 | `--mae_threshold` | 2.5 | Finite 0–255. A block must exceed it. Lower retains more |
 | `--brightness_threshold` | unset | Integer 0–255. Suppressing dark pixels may hide faint strokes |
@@ -81,8 +82,11 @@ Use `true` or `false`. Only the two recovery switches accept a missing value, in
 | `--min_subtitle_duration` | 0.2 | Nonnegative seconds |
 | `--normalize_to_simplified_chinese` | true | Traditional to simplified for ch, zh and zh-Hans |
 | `--post_processing` | false | Restore spaces for English, French, German, Italian, Spanish, Portuguese and non-Chinese portions of ch |
-| `--refine_subtitle_tracks` | false | Revisit visible boundaries for SRT or ASS |
-| `--restore_fade_animation` | false | Requires ASS and recovery, otherwise an error |
+| `--refine_subtitle_tracks` | false | Revisit visible boundaries for SRT or ASS. Missing value implies true |
+| `--boundary_model` | unset | `off`, `shadow` (diagnostic only), or `active`. When omitted and `--refine_subtitle_tracks true` is set, CLI defaults to `active` if `--boundary_model_path` or bundled `models/boundary_tcn_v1.npz` exists (otherwise `off`). Explicit values always override. GUI enables it by default when recovery is on |
+| `--boundary_model_path` | unset | Optional path to `.npz` or `.onnx` weights for `--boundary_model` |
+| `--restore_fade_animation` | false | Requires ASS and recovery, otherwise an error. Missing value implies true |
+| `--ass_review_hints` | false | Write timeline review hints into ASS `Effect` column (effective only with ASS and boundary recovery; silently ignored otherwise). Missing value implies true |
 | `--refinement_debug` | unset | Separate JSONL path distinct from input and output. Analysis only when recovery is off |
 | `--log_level` | unset | off, basic or enhanced. Overrides the legacy image switch |
 | `--log_dir` | unset | Overrides the legacy image directory |

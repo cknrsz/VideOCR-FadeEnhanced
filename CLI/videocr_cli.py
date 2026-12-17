@@ -27,7 +27,13 @@ from typing import Callable
 from wakepy import keep
 
 from videocr import save_subtitles_to_file, utils
-from videocr.frame_change import DEFAULT_BLOCK_SIZE, DEFAULT_FRAME_CHANGE_METHOD, DEFAULT_MAE_THRESHOLD
+from videocr.frame_change import (
+    DEFAULT_BLOCK_SIZE,
+    DEFAULT_FRAME_CHANGE_METHOD,
+    DEFAULT_MAE_THRESHOLD,
+    DEFAULT_SSIM_THRESHOLD,
+    DEFAULT_TIGHT_BOX_SSIM_THRESHOLD,
+)
 from videocr.lang_dictionaries import GOOGLE_LENS_LANGS, PADDLEOCR_LANGS
 
 
@@ -124,6 +130,8 @@ def main() -> None:
                         help='Recover subtitle boundaries and attach missed or incomplete frames (default: false)')
     parser.add_argument('--restore_fade_animation', nargs='?', const=True, type=lambda x: x.lower() == 'true', default=False,
                         help='Estimate fade-in/out and emit ASS animation. Requires boundary recovery and ASS output.')
+    parser.add_argument('--ass_review_hints', nargs='?', const=True, type=lambda x: x.lower() == 'true', default=False,
+                        help='Write timeline review hints into ASS Effect column for suspicious cues (ASS + boundary recovery only, default: false)')
     parser.add_argument('--refinement_debug', type=valid_output_path,
                         help='Write recovery evidence and decisions as JSON Lines. Without boundary recovery, analyze only.')
     parser.add_argument('--ocr_engine', type=str, choices=['paddleocr', 'google_lens'], default='paddleocr', help='OCR engine to use in the recognition step (default: paddleocr)')
@@ -140,7 +148,8 @@ def main() -> None:
     parser.add_argument('--det_model', choices=['standard', 'server', 'manga'], default=None, help='PaddleOCR text detection model (standard, server, or manga)')
     parser.add_argument('--rec_model', choices=['standard', 'server', 'manga', 'hayai'], default=None, help='Recognition model. Hayai requires horizontal Japanese, Manga/Server DET and no angle classification. Confidence threshold applies to Paddle REC.')
     parser.add_argument('--brightness_threshold', type=restricted_int(0, 255), default=None, help='Brightness threshold')
-    parser.add_argument('--ssim_threshold', type=restricted_int(0, 100), default=94, help='SSIM similarity threshold for initial frame filtering in Step 1 (default: 94)')
+    parser.add_argument('--ssim_threshold', type=restricted_int(0, 100), default=DEFAULT_SSIM_THRESHOLD, help='SSIM similarity threshold for initial frame filtering in Step 1 (default: 90)')
+    parser.add_argument('--tight_ssim_threshold', type=restricted_int(0, 100), default=DEFAULT_TIGHT_BOX_SSIM_THRESHOLD, help='Tight-box SSIM similarity threshold for Step 2b recognition deduplication (default: 80)')
     parser.add_argument('--frame_change_method', choices=['ssim', 'block_mae'], default=DEFAULT_FRAME_CHANGE_METHOD,
                         help='Initial frame filtering method (default: ssim)')
     parser.add_argument('--block_size', type=restricted_int(min_val=1), default=DEFAULT_BLOCK_SIZE,
@@ -169,6 +178,10 @@ def main() -> None:
     parser.add_argument('--ocr_images_output_dir', type=valid_output_dir_path, default='ocr_images', help='Directory to save OCR images to when --save_ocr_images is enabled (default: ocr_images)')
     parser.add_argument('--log_level', choices=['off', 'basic', 'enhanced'], default=None, help='Diagnostic logging level: off, basic, or enhanced (default: enhanced if --save_ocr_images is true, otherwise off)')
     parser.add_argument('--log_dir', type=valid_output_dir_path, default=None, help='Root directory for diagnostic OCR logs (defaults to --ocr_images_output_dir)')
+    parser.add_argument('--boundary_model', choices=['off', 'shadow', 'active'], default=None,
+                        help='1D-CNN boundary/alpha model mode: active (default when --refine_subtitle_tracks is true and bundled weights exist), shadow (diagnostic only), or off')
+    parser.add_argument('--boundary_model_path', type=str, default=None,
+                        help='Optional path to .npz or .onnx weights for --boundary_model')
 
     args = parser.parse_args()
     if args.output is None:
@@ -216,6 +229,15 @@ def main() -> None:
             elif not is_zone2_empty:
                 raise ValueError("Partial crop coordinates detected for Zone 2. You must provide ALL four: --crop_x2, --crop_y2, --crop_width2, and --crop_height2.")
 
+        effective_boundary_model = args.boundary_model
+        if effective_boundary_model is None:
+            if args.refine_subtitle_tracks:
+                from videocr.ml_boundary import resolve_default_boundary_model_path
+                has_weights = bool(args.boundary_model_path) or (resolve_default_boundary_model_path() is not None)
+                effective_boundary_model = 'active' if has_weights else 'off'
+            else:
+                effective_boundary_model = 'off'
+
         disable_wakelock = args.allow_system_sleep or utils.is_running_in_container()
         keep_awake_manager = nullcontext() if disable_wakelock else keep.running()
 
@@ -252,12 +274,16 @@ def main() -> None:
                 frame_change_method=args.frame_change_method,
                 block_size=args.block_size,
                 mae_threshold=args.mae_threshold,
+                tight_ssim_threshold=args.tight_ssim_threshold,
                 subtitle_format=args.subtitle_format,
                 refine_subtitle_tracks=args.refine_subtitle_tracks,
                 restore_fade_animation=args.restore_fade_animation,
+                ass_review_hints=args.ass_review_hints,
                 refinement_debug=args.refinement_debug,
                 log_level=args.log_level,
-                log_dir=args.log_dir
+                log_dir=args.log_dir,
+                boundary_model=effective_boundary_model,
+                boundary_model_path=args.boundary_model_path,
             )
     except ValueError as e:
         print(f"Error: {e}")

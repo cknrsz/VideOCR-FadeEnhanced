@@ -425,6 +425,140 @@ class DiagnosticsTests(unittest.TestCase):
         remaining = list_runs(log_root)
         self.assertEqual(len(remaining), 3)
 
+    def test_replay_restores_boundary_model_and_ass_review_hints_and_handles_legacy_summary(self):
+        from videocr.ass_export import REVIEW_EFFECT_SHORT
+        from videocr.log_query import load_run_for_replay
+
+        model_path = Path(__file__).resolve().parents[1] / 'models' / 'boundary_tcn_v1.npz'
+        self.assertTrue(model_path.is_file())
+
+        video_path = self.root / 'replay_ml.mp4'
+        cues = [
+            ('HELLO', 63, 300, 500, 1400, 1600, 1.0),
+            ('OH', 63, 1850, 1850, 1890, 1890, 1.0),
+        ]
+        a, b = synthetic_clip(video_path, cues, closing_ms=2200)
+        events = [
+            (0, 450, 'HELLO', a, 0.96),
+            (0, 900, 'HELLO', a, 0.99),
+            (0, 1450, 'HELLO', a, 0.98),
+            (0, 1650, '', a, 0.0),
+            (0, 1860, 'OH', b, 0.95),
+            (0, 1920, '', b, 0.0),
+        ]
+
+        log_root = self.root / 'ml_replay_logs'
+        v = mock_recognition(video_path, events)
+        logger = DiagnosticLogger('enhanced', log_root, managed_externally=False)
+        logger.set_environment_and_config(
+            video_props={'path': str(video_path), 'width': v.width, 'height': v.height},
+            models={'ocr_engine': 'paddleocr', 'effective_rec_engine': 'paddleocr'},
+            effective_config={
+                'lang': 'en',
+                'sim_threshold': 80,
+                'max_merge_gap_sec': 0.1,
+                'min_subtitle_duration_sec': 0.0,
+                'refine_subtitle_tracks': True,
+                'restore_fade_animation': True,
+                'ass_review_hints': True,
+                'subtitle_format': 'ass',
+                'boundary_model': 'active',
+                'boundary_model_path': str(model_path),
+            },
+        )
+        v.diagnostics = logger
+        v._own_diagnostics = True
+        with contextlib.redirect_stdout(io.StringIO()):
+            ass_orig = v.get_subtitles(
+                80, 0.1, 'en', False, 0.0, [None, None],
+                subtitle_format='ass', restore_fade_animation=True,
+                ass_review_hints=True, boundary_model='active', boundary_model_path=str(model_path),
+            )
+        self.assertIn(REVIEW_EFFECT_SHORT, ass_orig)
+
+        run_dir = logger.run_dir
+        assert run_dir is not None
+        replay_state = {
+            'engine': 'paddleocr',
+            'conf_threshold': 75,
+            'lang': 'en',
+            'normalize_to_simplified_chinese': False,
+            'ocr_end': len(v.frame_timestamps),
+            'display_origin': 0,
+            'time_base': None,
+            'terminal_ms': v.observations.terminal_ms,
+            'range_end_ms': None,
+            'start_time_offset_ms': v.start_time_offset_ms,
+            'avg_frame_duration_ms': float(v.avg_frame_duration_ms),
+            'width': v.width,
+            'height': v.height,
+            'validated_zones': v.validated_zones,
+            'frame_timestamps': {str(k): val for k, val in v.frame_timestamps.items()},
+            'source_pts': {str(k): val for k, val in v.observations.source_pts.items()},
+            'empty_frames_meta': [[pf.start_index, 0] for pf in v.pred_frames_zone1 if not pf.text],
+            'surviving_frames_meta': [[ev.start, 0] for ev in v.observations.zones[0].recognition.values()],
+            'rec_image_map': {},
+            'ocr_outputs': [
+                {
+                    'frame_index': pf.start_index,
+                    'zone_index': 0,
+                    'result': [[w.bounding_box, [w.text, w.confidence]] for line in pf.lines for w in line],
+                }
+                for pf in v.pred_frames_zone1
+            ],
+            'recognition_meta': [
+                {
+                    'zone': 0,
+                    'start': ev.start,
+                    'source': ev.source,
+                    'members': list(ev.members),
+                    'status': ev.status,
+                    'boxes_source': ev.boxes_source,
+                    'boxes': ev.boxes,
+                    'words': ev.words,
+                    'filtered_text': ev.filtered_text,
+                    'filtered_confidence': ev.filtered_confidence,
+                }
+                for ev in v.observations.zones[0].recognition.values()
+            ],
+        }
+        (run_dir / 'replay_state.json').write_text(json.dumps(replay_state), encoding='utf-8')
+
+        # 1. Modern run_summary.json restores boundary_model='active' and ass_review_hints=True byte-identically
+        v_loaded, _, _ = load_run_for_replay(run_dir)
+        self.assertEqual(v_loaded.boundary_model, 'active')
+        self.assertEqual(v_loaded.boundary_model_path, str(model_path))
+        with contextlib.redirect_stdout(io.StringIO()):
+            rep = replay_run(run_dir)
+        self.assertEqual(rep['boundary_model'], 'active')
+        self.assertTrue(rep['ass_review_hints'])
+        self.assertTrue(rep['comparison']['identical'], rep['comparison'])
+        self.assertEqual(rep['content'], ass_orig)
+
+        # 2. Explicit overrides work without altering existing signature compatibility
+        with contextlib.redirect_stdout(io.StringIO()):
+            rep_override = replay_run(run_dir, boundary_model='off', ass_review_hints=False)
+        self.assertEqual(rep_override['boundary_model'], 'off')
+        self.assertFalse(rep_override['ass_review_hints'])
+        self.assertNotIn(REVIEW_EFFECT_SHORT, rep_override['content'])
+
+        # 3. Legacy run_summary.json missing boundary_model & ass_review_hints falls back safely to off / False
+        summary_path = run_dir / 'run_summary.json'
+        legacy_summary = json.loads(summary_path.read_text(encoding='utf-8'))
+        legacy_summary['effective_config'].pop('boundary_model', None)
+        legacy_summary['effective_config'].pop('boundary_model_path', None)
+        legacy_summary['effective_config'].pop('ass_review_hints', None)
+        summary_path.write_text(json.dumps(legacy_summary), encoding='utf-8')
+
+        v_legacy, _, _ = load_run_for_replay(run_dir)
+        self.assertEqual(v_legacy.boundary_model, 'off')
+        self.assertIsNone(v_legacy.boundary_model_path)
+        with contextlib.redirect_stdout(io.StringIO()):
+            rep_legacy = replay_run(run_dir)
+        self.assertEqual(rep_legacy['boundary_model'], 'off')
+        self.assertFalse(rep_legacy['ass_review_hints'])
+        self.assertNotIn(REVIEW_EFFECT_SHORT, rep_legacy['content'])
+
 
 if __name__ == '__main__':
     unittest.main()

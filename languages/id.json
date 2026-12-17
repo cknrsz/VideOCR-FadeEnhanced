@@ -185,6 +185,9 @@
     "cli_starting_lens": "Memulai Google Lens CLI...",
     "lbl_frame": "Frame",
     "cli_starting_paddleocr": "Memulai PaddleOCR...",
+    "cli_exporting_hayai_crops": "Mengekspor potongan baris Hayai: {} / {}",
+    "cli_starting_hayai": "Memulai Hayai (memverifikasi dan memuat model)...",
+    "cli_planning_hayai_batches": "Merencanakan batch OCR Hayai untuk {} gambar...",
     "cli_generating_subs": "Membuat subtitle...",
     "log_reached_end": "Mencapai waktu akhir. Berhenti.",
     "cli_note_lens_no_rec_images": "Catatan: Google Lens belum mendukung penyimpanan gambar OCR; hanya gambar deteksi yang akan disimpan.",
@@ -274,5 +277,9 @@
     "lbl_ocr_logs_dir": "Direktori Output Log OCR:",
     "tip_ocr_logs_dir": "Folder utama tempat log diagnostik OCR disimpan.\nOtomatis hanya menyimpan 3 proses selesai terakhir. Dinonaktifkan kecuali \"Simpan Log Diagnostik OCR\" diaktifkan.",
     "btn_open_folder": "Buka",
-    "error_log_dir_not_found": "Direktori log belum ada:\n{}"
+    "error_log_dir_not_found": "Direktori log belum ada:\n{}",
+    "chk_use_ml_boundary": "Gunakan penyempurnaan batas ML (1D-CNN)",
+    "tip_use_ml_boundary": "Aktif secara default saat pemulihan batas subtitle dinyalakan. Menggunakan model 1D-CNN bawaan.",
+    "chk_ass_review_hints": "Tandai saran tinjauan waktu di kolom Effect ASS (khusus ASS)",
+    "tip_ass_review_hints": "Pilih ASS dan aktifkan pemulihan batas subtitle untuk menandai baris mencurigakan di kolom Effect."
 }

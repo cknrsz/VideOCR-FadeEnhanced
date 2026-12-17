@@ -129,7 +129,7 @@ class WindowFrames:
                 if key in self.cache:
                     result[key] = self.cache[key]
                     self.cache.move_to_end(key)
-            while self.cache_bytes > 48 * 1024 * 1024:
+            while self.cache_bytes > 384 * 1024 * 1024:
                 _, image = self.cache.popitem(last=False)
                 self.cache_bytes -= image.nbytes
             self.peak_cache_bytes = max(self.peak_cache_bytes, self.cache_bytes)

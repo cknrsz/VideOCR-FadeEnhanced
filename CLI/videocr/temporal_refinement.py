@@ -24,6 +24,7 @@ from .visibility import (
     parse_visibility_config,
     review_one_frame_boundaries,
     review_slow_fade_edges,
+    trim_zero_visibility_tail_plateau,
 )
 
 if TYPE_CHECKING:
@@ -101,6 +102,11 @@ class _DistinctEvidence:
 
 
 _VISUAL_EQUIV = str.maketrans('へべぺ', 'ヘベペ')
+_KANA_SMALL_EQUIV = str.maketrans(
+    'ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ',
+    'あいうえおつやゆよわアイウエオツヤユヨワカケ',
+)
+_KANA_SMALL_FOLD_MIN_LEN = 4
 
 
 def identity(text: str) -> str:
@@ -109,7 +115,10 @@ def identity(text: str) -> str:
 
 def _visual_identity(text: str) -> str:
     """Auxiliary matching key folding near-identical kana glyphs without altering output text."""
-    return identity(text).translate(_VISUAL_EQUIV)
+    base = identity(text).translate(_VISUAL_EQUIV)
+    if len(base) >= _KANA_SMALL_FOLD_MIN_LEN:
+        return base.translate(_KANA_SMALL_EQUIV)
+    return base
 
 
 def _geometry(frame: PredictedFrames, spec: dict[str, Any]) -> tuple[Rect, ...]:
@@ -300,6 +309,45 @@ def _evaluate(edge: Edge, images: dict[tuple[int, int], np.ndarray], indices: se
                     response = shifted
             edge.responses[i] = response
 
+def _is_hard_cut_exterior_subplateau(
+    edge: Edge,
+    i: int,
+    direction: int,
+    previous: float,
+    score: StrokeResponse,
+) -> bool:
+    """Detect a hard-cut cliff into a bounded dead-flat exterior sub-plateau that ends in background.
+
+    Distinguishes static dimmed/color-shifted exterior states (sharp 1-frame drop from high
+    interior amplitude into 3..12 flat frames followed by level-0 background) from:
+    - genuine monotonic fades (non-flat ramp),
+    - OCR late detections (exterior stays near full plateau without cliff drop), and
+    - calibrated brightness changes extending across the full window (no level-0 termination).
+    """
+    if score.level < 1:
+        return False
+    high_cliff = previous >= .85 and score.value <= .86 and (previous - score.value) >= .14
+    mid_cliff = score.value < .78 and (previous - score.value) >= .12
+    if not (high_cliff or mid_cliff):
+        return False
+
+    base_val = score.value
+    plateau_len = 0
+    max_scan = 12
+    while plateau_len < max_scan:
+        r = edge.responses.get(i + direction * plateau_len)
+        if r is None or r.level < 1 or abs(r.value - base_val) > .015:
+            break
+        plateau_len += 1
+
+    min_len = 3 if high_cliff else 4
+    if plateau_len < min_len:
+        return False
+
+    after = edge.responses.get(i + direction * plateau_len)
+    return after is not None and after.level == 0
+
+
 def _scan(edge: Edge, stamps: list[float], terminal: float, weak_ms: float = WEAK_MS) -> None:
     direction = -1 if edge.opening else 1
     lo, hi = edge.lo, edge.hi
@@ -344,6 +392,9 @@ def _scan(edge: Edge, stamps: list[float], terminal: float, weak_ms: float = WEA
                     and np.ptp([r.value for r in window]) < .02):
                 stop = 'uncalibrated_background_plateau'
                 break
+        if in_exterior and _is_hard_cut_exterior_subplateau(edge, i, direction, previous, score):
+            stop = 'hard_cut_exterior_cliff'
+            break
         if edge.visual_only and score.support < .65 and previous > score.value+.08:
             # A static background can excite half the blocks across an entire real gap.
             # Require a stationary exterior plateau, not simply one weak frame.
@@ -470,7 +521,8 @@ def _review_partial_onset(edge, stamps, images, reader):
 
 
 def _process_edges(reader: WindowFrames, edges: list[Edge], stamps: list[float], terminal: float,
-                   rivals: dict[int, Edge], options: str, weak_ms: float = WEAK_MS) -> dict[tuple[int, int], _DistinctEvidence | None]:
+                   rivals: dict[int, Edge], options: str, weak_ms: float = WEAK_MS,
+                   progress_callback: Any = None) -> dict[tuple[int, int], _DistinctEvidence | None]:
     batch: list[Edge] = []
     wanted: set[int] = set()
     zones: set[int] = set()
@@ -478,6 +530,8 @@ def _process_edges(reader: WindowFrames, edges: list[Edge], stamps: list[float],
     by_id = {id(edge): edge for edge in edges}
     preceding = {id(right): by_id[left_id] for left_id, right in rivals.items()}
     capacity = max(8, min(125, 22 * 1024 * 1024 // max(1, reader.estimated_bytes_per_frame)))
+    processed_edges = 0
+    total_edges = len(edges)
 
     def process() -> None:
         images = reader.read(wanted, zones) if len(wanted) <= capacity else {}
@@ -588,12 +642,18 @@ def _process_edges(reader: WindowFrames, edges: list[Edge], stamps: list[float],
         indices = _edge_indices(edge, stamps)
         if batch and (len(wanted | indices) > capacity or min(indices) > max(wanted) + 2):
             process()
+            processed_edges += len(batch)
+            if progress_callback is not None:
+                progress_callback(processed_edges, total_edges)
             batch, wanted, zones = [], set(), set()
         batch.append(edge)
         wanted.update(indices)
         zones.add(edge.zone)
     if batch:
         process()
+        processed_edges += len(batch)
+        if progress_callback is not None:
+            progress_callback(processed_edges, total_edges)
     return measured
 
 
@@ -1354,8 +1414,83 @@ def _has_independent_text_evidence(reader: WindowFrames, track: Track, zone: Zon
     return reproduced >= 2
 
 
+def _rects_total_area(rects: tuple[Rect, ...]) -> int:
+    return sum(max(0, r[2] - r[0]) * max(0, r[3] - r[1]) for r in rects)
+
+
+def _visual_key_folded(text: str) -> str:
+    """Punctuation-preserving visual key with safe small-kana folding for >= 4-char bodies."""
+    key = visual_key(text).translate(_VISUAL_EQUIV)
+    if len(identity(text)) >= _KANA_SMALL_FOLD_MIN_LEN:
+        return key.translate(_KANA_SMALL_EQUIV)
+    return key
+
+
+def _same_line_fade_box_overlap(a: Track, b: Track) -> tuple[bool, dict[str, Any]]:
+    """Fallback spatial+temporal check for identical-text tracks whose DET box shrank during fade."""
+    # Preserve punctuation-variant rules (300ms cap, punctuation text selection, hard-switch guard)
+    # by requiring identical punctuation-preserving text (or small-kana-only variant on >=4-char text).
+    if _visual_key_folded(a.subtitle.text) != _visual_key_folded(b.subtitle.text):
+        return False, {'reason': 'punctuation_differs_defer_to_short_punct'}
+    left, right = a.closing, b.opening
+    if not (left and right and left.anchor.rects and right.anchor.rects):
+        return False, {'reason': 'missing_anchor_rects'}
+    rects_l, rects_r = left.anchor.rects, right.anchor.rects
+    if len(rects_l) != len(rects_r):
+        return False, {'reason': 'line_count_mismatch'}
+
+    overlap = min(a.end, b.end) - max(a.start, b.start)
+    len_a = max(1, a.end - a.start)
+    len_b = max(1, b.end - b.start)
+    min_len = min(len_a, len_b)
+    overlap_ratio = overlap / min_len if overlap > 0 else 0.0
+    orig_min_len = min(max(1, a.original[1] - a.original[0]), max(1, b.original[1] - b.original[0]))
+
+    # Require genuine mutual temporal bridging across the raw OCR seam (no real blank gap)
+    # and high post-scan overlap (or short <=3f raw fragment heavily overlapped by its twin).
+    mutual_bridge = (a.end >= b.original[0]) and (b.start <= a.original[1])
+    high_overlap = (overlap_ratio >= 0.70 and overlap >= 2) or (
+        orig_min_len <= 3 and overlap >= 2 and overlap_ratio >= 0.50
+    )
+    metrics: dict[str, Any] = {
+        'overlap_frames': overlap,
+        'overlap_ratio': round(overlap_ratio, 4),
+        'orig_min_len': orig_min_len,
+        'mutual_bridge': mutual_bridge,
+    }
+    if not (mutual_bridge and high_overlap):
+        metrics['reason'] = 'insufficient_overlap_or_gap'
+        return False, metrics
+
+    for p, q in zip(rects_l, rects_r):
+        x1, y1, r1, b1 = p
+        x2, y2, r2, b2 = q
+        w1, h1 = max(1, r1 - x1), max(1, b1 - y1)
+        w2, h2 = max(1, r2 - x2), max(1, b2 - y2)
+        h_max, h_min = max(h1, h2), min(h1, h2)
+        w_min = min(w1, w2)
+        v_center_diff = abs((y1 + b1) * 0.5 - (y2 + b2) * 0.5)
+        v_overlap = max(0, min(b1, b2) - max(y1, y2))
+        h_overlap = max(0, min(r1, r2) - max(x1, x2))
+        if v_center_diff > max(12.0, 0.55 * h_max):
+            metrics['reason'] = 'vertical_center_mismatch'
+            return False, metrics
+        if v_overlap < 0.35 * h_min:
+            metrics['reason'] = 'vertical_overlap_insufficient'
+            return False, metrics
+        if h_min / h_max < 0.45:
+            metrics['reason'] = 'height_ratio_too_small'
+            return False, metrics
+        if h_overlap < 0.45 * w_min:
+            metrics['reason'] = 'horizontal_overlap_insufficient'
+            return False, metrics
+
+    metrics['reason'] = 'ok'
+    return True, metrics
+
+
 def _merge_track_pair(target: Track, later: Track, zone: ZoneObservations, threshold: float,
-                      paddle: bool, post_processing: bool) -> None:
+                      paddle: bool, post_processing: bool, *, prefer_wider_opening: bool = False) -> None:
     """Merge a following continuous track into target, preferring outer locally calibrated edges."""
     if target.opening is None or target.opening.boundary is None:
         if later.opening is not None and later.opening.boundary is not None:
@@ -1363,6 +1498,25 @@ def _merge_track_pair(target: Track, later: Track, zone: ZoneObservations, thres
             target.opening = later.opening
         else:
             target.start = min(target.start, later.start)
+    elif (
+        prefer_wider_opening
+        and later.opening is not None
+        and later.opening.boundary is not None
+        and later.opening.template is not None
+        and (
+            later.start < target.start
+            or (
+                later.start <= target.start
+                and _rects_total_area(later.opening.anchor.rects) >= 1.25 * max(1, _rects_total_area(target.opening.anchor.rects))
+                and (
+                    target.opening.template is None
+                    or later.opening.template.background_count >= min(2, target.opening.template.background_count)
+                )
+            )
+        )
+    ):
+        target.start = later.start
+        target.opening = later.opening
     elif (
         target.original[1] - target.original[0] <= 4
         and (target.opening.template is None or target.opening.template.background_count < 2 or target.opening.uncertain)
@@ -1521,13 +1675,27 @@ def _coalesce_tracks(tracks: list[Track], zone: ZoneObservations, threshold: flo
             )
             alike = bool(last.closing and track.opening and _looks_alike(last.closing.anchor.rects, track.opening.anchor.rects))
             partial_cont = _continuous_partial_line(last, track) if has_edges else False
-            if has_edges and overlap_or_touch and (alike or partial_cont):
+            fade_overlap, fade_overlap_metrics = (
+                _same_line_fade_box_overlap(last, track)
+                if (has_edges and overlap_or_touch and not alike and not partial_cont)
+                else (False, None)
+            )
+            if has_edges and overlap_or_touch and (alike or partial_cont or fade_overlap):
+                merge_reason = (
+                    'looks_alike_overlap' if alike
+                    else ('continuous_partial_line' if partial_cont else 'same_text_high_overlap_fallback')
+                )
                 _log_track_merge(
                     diag_logger, pass_name, z, last, track, True,
-                    'looks_alike_overlap' if alike else 'continuous_partial_line',
-                    overlap_frames=last.end - track.start, rect_alike=alike, partial_continuous=partial_cont,
+                    merge_reason,
+                    overlap_frames=last.end - track.start, rect_alike=alike,
+                    partial_continuous=partial_cont, fade_box_overlap=fade_overlap,
+                    fade_box_metrics=fade_overlap_metrics,
                 )
-                _merge_track_pair(last, track, zone, threshold, paddle, post_processing)
+                _merge_track_pair(
+                    last, track, zone, threshold, paddle, post_processing,
+                    prefer_wider_opening=fade_overlap,
+                )
                 continue
             if (not last.verified and track.opening and track.verified
                     and all(i in track.opening.accepted for i in range(*last.original))):
@@ -1537,6 +1705,14 @@ def _coalesce_tracks(tracks: list[Track], zone: ZoneObservations, threshold: flo
                 )
                 _absorb(track, last, 'leading_fragment')
                 result[-1] = track
+                continue
+            if (last.verified and last.closing and not track.verified
+                    and all(i in last.closing.accepted for i in range(*track.original))):
+                _log_track_merge(
+                    diag_logger, pass_name, z, last, track, True, 'trailing_fragment_absorbed',
+                    covered_frames=list(range(*track.original)),
+                )
+                _absorb(last, track, 'trailing_fragment')
                 continue
             rej_reason = 'unverified_track' if not has_edges else (
                 'gap_without_mutual_seam_support' if not overlap_or_touch else 'rect_geometry_mismatch'
@@ -2261,6 +2437,120 @@ def _coalesce_short_punctuation_tracks(
     return result
 
 
+def _overlap_text_equivalent(text_a: str, text_b: str) -> tuple[bool, str]:
+    """Conservative text equivalence check for heavily overlapping same-zone tracks."""
+    import unicodedata
+
+    raw_a = text_a.strip()
+    raw_b = text_b.strip()
+    if not raw_a or not raw_b:
+        return False, ''
+    if raw_a == raw_b:
+        return True, 'exact'
+    body_a = utils.punctuation_stripped_body(raw_a)
+    body_b = utils.punctuation_stripped_body(raw_b)
+    if body_a and body_b:
+        if body_a == body_b:
+            return True, 'stripped_body'
+        # Strip Unicode combining marks (e.g. combining dakuten U+3099 in 'え゙' vs 'え...').
+        # Only used when tracks are already spatially compatible and heavily overlapping / <=3f adjacent.
+        base_a = ''.join(ch for ch in unicodedata.normalize('NFD', body_a) if unicodedata.category(ch) != 'Mn')
+        base_b = ''.join(ch for ch in unicodedata.normalize('NFD', body_b) if unicodedata.category(ch) != 'Mn')
+        if base_a and base_a == base_b:
+            return True, 'combining_mark_stripped'
+        if len(body_a) >= 2 and len(body_b) >= 2:
+            if SequenceMatcher(None, body_a, body_b).ratio() >= 0.85:
+                return True, 'high_similarity'
+    return False, ''
+
+
+def _dedupe_overlapping_duplicate_tracks(
+    reader: WindowFrames | None,
+    tracks: list[Track],
+    zone: ZoneObservations | None,
+    spec: dict[str, Any],
+    stamps: list[float],
+    terminal: float,
+    threshold: float,
+    paddle: bool,
+    post_processing: bool,
+    coexisting: set[tuple[int, int]] | None = None,
+    *,
+    diag_logger: Any = None,
+    pass_name: str = 'overlapping_duplicate_merge',
+) -> list[Track]:
+    """Merge heavily overlapping duplicate tracks in the same zone while protecting coexisting lines."""
+    if len(tracks) < 2:
+        return tracks
+    coex = coexisting or set()
+    kept: list[Track] = []
+    for track in tracks:
+        merged_into = False
+        z = track.subtitle.zone_index
+        len_r = max(1, track.end - track.start)
+        for existing in reversed(kept):
+            if existing.subtitle.zone_index != z:
+                continue
+            if (id(existing), id(track)) in coex or (id(track), id(existing)) in coex:
+                continue
+            # Only check tracks that overlap or directly touch (for <=3f fragments)
+            overlap = min(existing.end, track.end) - max(existing.start, track.start)
+            gap = max(track.start - existing.end, existing.start - track.end)
+            len_l = max(1, existing.end - existing.start)
+            min_len = min(len_l, len_r)
+            overlap_ratio = (overlap / min_len) if overlap > 0 else 0.0
+            tiny_adjacent = (overlap == 0 and gap == 0 and min_len <= 3)
+            if overlap_ratio < 0.70 and not tiny_adjacent:
+                continue
+
+            text_ok, text_reason = _overlap_text_equivalent(existing.subtitle.text, track.subtitle.text)
+            if not text_ok:
+                continue
+
+            rects_l = (
+                existing.closing.anchor.rects
+                if (existing.closing is not None and existing.closing.anchor.rects)
+                else (_geometry(existing.subtitle.frames[-1], spec) if existing.subtitle.frames else [])
+            )
+            rects_r = (
+                track.opening.anchor.rects
+                if (track.opening is not None and track.opening.anchor.rects)
+                else (_geometry(track.subtitle.frames[0], spec) if track.subtitle.frames else [])
+            )
+            spatial_ok, spatial_metrics = utils.punctuation_rects_compatible(rects_l, rects_r)
+            if not spatial_ok:
+                _log_track_merge(
+                    diag_logger, pass_name, z, existing, track, False, 'spatial_geometry_mismatch',
+                    overlap_frames=overlap, overlap_ratio=round(overlap_ratio, 4),
+                    text_match_reason=text_reason, spatial_compatible=False, spatial_metrics=spatial_metrics,
+                )
+                continue
+
+            # Choose stronger track as main side
+            main_side = 'right' if (
+                (track.verified and not existing.verified)
+                or (track.verified == existing.verified and len_r > len_l)
+            ) else 'left'
+            body = utils.punctuation_stripped_body(existing.subtitle.text) or utils.punctuation_stripped_body(track.subtitle.text)
+            selection_basis = _merge_short_punctuation_pair(
+                reader, existing, track, zone, len(stamps), threshold, paddle, post_processing,
+                main_side=main_side, body=body,
+            )
+            _log_track_merge(
+                diag_logger, pass_name, z, existing, track, True, 'overlapping_duplicate_merged',
+                main_side=main_side, overlap_frames=overlap, overlap_ratio=round(overlap_ratio, 4),
+                tiny_adjacent=tiny_adjacent, text_match_reason=text_reason,
+                spatial_compatible=True, spatial_metrics=spatial_metrics,
+                merged_text=existing.subtitle.text, text_selection_basis=selection_basis,
+                merged_range=[existing.start, existing.end],
+            )
+            merged_into = True
+            break
+        if not merged_into:
+            kept.append(track)
+    return kept
+
+
 def _bridge_anomalous_fragments(reader: WindowFrames, tracks: list[Track], zone: ZoneObservations,
                                 spec: dict[str, Any], stamps: list[float], terminal: float,
                                 threshold: float, paddle: bool, post_processing: bool,
@@ -2484,6 +2774,9 @@ def _emit_refinement_diagnostics(
                 closing=_edge_summary(track.closing, False),
                 fade_in=asdict(track.subtitle.fade_in) if track.subtitle.fade_in else None,
                 fade_out=asdict(track.subtitle.fade_out) if track.subtitle.fade_out else None,
+                review_flag=bool(getattr(track.subtitle, 'review_flag', False)),
+                review_reasons=list(getattr(track.subtitle, 'review_reasons', ()) or ()),
+                review_score=round(float(getattr(track.subtitle, 'review_score', 0.0)), 4),
             )
 
             for is_open, edge in ((True, track.opening), (False, track.closing)):
@@ -2584,8 +2877,20 @@ def _emit_refinement_diagnostics(
 
 def refine_tracks(video: Video, candidates: list[list[PredictedSubtitle]], observations: PipelineObservations,
                   min_duration: float, estimate_animation: bool, debug_path: str | None,
-                  *, post_processing: bool = False, diag_logger: Any = None) -> list[list[PredictedSubtitle] | None] | None:
+                  *, post_processing: bool = False, diag_logger: Any = None,
+                  ml_refiner: Any = None, ml_packet_callback: Any = None) -> list[list[PredictedSubtitle] | None] | None:
     started = perf_counter()
+    last_progress_stage: str | None = None
+    last_progress_pct = -1.0
+
+    def _emit_progress(stage: str, pct: float) -> None:
+        nonlocal last_progress_stage, last_progress_pct
+        clamped = max(0.0, min(100.0, pct))
+        if stage != last_progress_stage or clamped - last_progress_pct >= 2.0 or (clamped >= 100.0 and last_progress_pct < 100.0):
+            print(f"Refining subtitles ({stage}): {clamped:.1f}%", flush=True)
+            last_progress_stage = stage
+            last_progress_pct = clamped
+
     stamps = list(video.frame_timestamps.values())
     if not stamps or any(a > b for a, b in zip(stamps, stamps[1:])):
         if debug_path is not None:
@@ -2618,6 +2923,7 @@ def refine_tracks(video: Video, candidates: list[list[PredictedSubtitle]], obser
                     'initial_text': track.baseline_text,
                     'original': [track.original[0], track.original[1]],
                 }
+    _emit_progress("anchors", 0.0)
     edges = []
     zones = matching_zones(video.validated_zones)
     for z, items in enumerate(tracks):
@@ -2724,9 +3030,17 @@ def refine_tracks(video: Video, candidates: list[list[PredictedSubtitle]], obser
                         and _visual_identity(a.subtitle.text) != _visual_identity(b.subtitle.text)):
                     rivals[id(a.closing)] = b.opening
         with WindowFrames(video.path, observations, zones) as reader:
-            measured = _process_edges(reader, edges, stamps, terminal, rivals, options, active_weak)
+            _emit_progress("scanning", 5.0)
+            measured = _process_edges(
+                reader, edges, stamps, terminal, rivals, options, active_weak,
+                progress_callback=lambda done, total: _emit_progress("scanning", 5.0 + 55.0 * (done / max(1, total))),
+            )
             matching_ms = (perf_counter() - started) * 1000 - anchors_ms
+            total_zones = max(1, len(tracks))
             for z, items in enumerate(tracks):
+                zone_span = 1.0 / total_zones
+                zone_base = z * zone_span
+                _emit_progress("merging", 60.0 + 15.0 * zone_base)
                 for item in items:
                     if item.opening and item.opening.boundary is not None:
                         item.start = item.opening.boundary
@@ -2747,6 +3061,7 @@ def refine_tracks(video: Video, candidates: list[list[PredictedSubtitle]], obser
                     for item in items:
                         drop_reasons[id(item)] = 'no_verified_tracks_in_zone'
                     results.append(None)
+                    _emit_progress("exporting", 90.0 + 10.0 * ((z + 1) / total_zones))
                     continue
 
                 kept = []
@@ -2831,10 +3146,22 @@ def refine_tracks(video: Video, candidates: list[list[PredictedSubtitle]], obser
                         _retry_switch(reader,last,nxt,stamps,'T' in options)
 
                     _review_touching(reader, last, nxt, diag_logger=diag_logger)
+                kept = _dedupe_overlapping_duplicate_tracks(
+                    reader, kept, z_observations, spec, stamps, terminal,
+                    observations.confidence_threshold, paddle, post_processing,
+                    coexisting=coexisting, diag_logger=diag_logger,
+                    pass_name='overlapping_duplicate_merge_post_pair',
+                )
+                for last, nxt in zip(kept, kept[1:]):
+                    if last.end > nxt.start and (id(last), id(nxt)) not in coexisting:
+                        _resolve_pair(reader, last, nxt, measured, diag_logger=diag_logger)
                 for item in kept:
                     item.preliminary = (item.start, item.end)
                     if id(item) in track_stages:
                         track_stages[id(item)]['preliminary'] = [item.start, item.end]
+                ml_zone_records: list[dict[str, Any]] = []
+                active_refiner_used: Any = None
+                _emit_progress("visibility", 75.0 + 15.0 * zone_base)
                 if vis_cfg.enabled and '0' not in options:
                     vis_started = perf_counter()
                     if not vis_cfg.bypass_only:
@@ -2854,10 +3181,52 @@ def refine_tracks(video: Video, candidates: list[list[PredictedSubtitle]], obser
                                 track_stages[id(item)]['after_one_frame'] = [item.start, item.end]
                     else:
                         slow_notes, one_notes = {}, {}
-                    build_track_profiles(
+                    if ml_refiner is not None or ml_packet_callback is not None:
+                        active_refiner = ml_refiner
+                        if active_refiner is None:
+                            from .ml_boundary import MLBoundaryRefiner
+                            active_refiner = MLBoundaryRefiner(mode='shadow', packet_callback=ml_packet_callback)
+                        active_refiner_used = active_refiner
+                        ml_zone_records = active_refiner.refine_zone(
+                            reader,
+                            stamps,
+                            len(stamps),
+                            kept,
+                            coexisting=coexisting,
+                            diag_logger=diag_logger,
+                            packet_callback=ml_packet_callback,
+                            defer_logging=True,
+                        )
+                        if getattr(active_refiner, 'mode', 'off') == 'active':
+                            for item in kept:
+                                if id(item) in track_stages:
+                                    track_stages[id(item)]['after_ml_refinement'] = [item.start, item.end]
+                    profiles = build_track_profiles(
                         reader, kept, stamps, observations.display_origin, active_weak, slow_notes, one_notes
                     )
+                    if not vis_cfg.bypass_only:
+                        trim_zero_visibility_tail_plateau(kept, profiles, vis_cfg, one_notes=one_notes)
+                        for item in kept:
+                            if id(item) in track_stages:
+                                track_stages[id(item)]['after_tail_trim'] = [item.start, item.end]
                     visibility_ms += (perf_counter() - vis_started) * 1000
+                elif ml_refiner is not None or ml_packet_callback is not None:
+                    active_refiner = ml_refiner
+                    if active_refiner is None:
+                        from .ml_boundary import MLBoundaryRefiner
+                        active_refiner = MLBoundaryRefiner(mode='shadow', packet_callback=ml_packet_callback)
+                    active_refiner_used = active_refiner
+                    ml_zone_records = active_refiner.refine_zone(
+                        reader,
+                        stamps,
+                        len(stamps),
+                        kept,
+                        coexisting=coexisting,
+                        diag_logger=diag_logger,
+                        packet_callback=ml_packet_callback,
+                        defer_logging=True,
+                    )
+                _emit_progress("exporting", 90.0 + 10.0 * zone_base)
                 output = []
                 for item in kept:
                     if 'B' in options or 'V' in options:
@@ -2886,6 +3255,9 @@ def refine_tracks(video: Video, candidates: list[list[PredictedSubtitle]], obser
                     sub.visible_indices = item.start, item.end
                     sub.visible_start = start - video.start_time_offset_ms
                     sub.visible_end_exclusive = end - video.start_time_offset_ms
+                    sub.review_flag, sub.review_reasons, sub.review_score = _assess_track_review_risk(
+                        item, end - start, len(stamps)
+                    )
                     if estimate_animation:
                         time_before = perf_counter()
                         if item.visibility_profile is not None:
@@ -2893,11 +3265,46 @@ def refine_tracks(video: Video, candidates: list[list[PredictedSubtitle]], obser
                             sub.fade_in, sub.fade_out = estimate_track_fades(
                                 item.visibility_profile, video.frame_timestamps, len(stamps),
                                 start, end, video.start_time_offset_ms,
+                                ml_alpha_opening=getattr(item, 'ml_alpha_opening', None),
+                                ml_alpha_closing=getattr(item, 'ml_alpha_closing', None),
                             )
                         else:
                             _estimate(item, video.frame_timestamps, sub, start, end)
                         animation_ms += (perf_counter() - time_before) * 1000
                     output.append(sub)
+                if ml_zone_records and diag_logger is not None and diag_logger.enabled:
+                    is_enhanced = bool(getattr(diag_logger, 'is_enhanced', False))
+                    ml_summary_acc = getattr(diag_logger, '_ml_zone_summary', None)
+                    if ml_summary_acc is None:
+                        ml_summary_acc = {
+                            'mode': getattr(active_refiner_used, 'mode', 'off'),
+                            'model_path': str(active_refiner_used.weights_path) if getattr(active_refiner_used, 'weights_path', None) else None,
+                            'model_sha256': getattr(active_refiner_used, 'model_sha256', None),
+                            'endpoints_evaluated': 0,
+                            'endpoints_applied': 0,
+                            'fallback_counts': {},
+                        }
+                        setattr(diag_logger, '_ml_zone_summary', ml_summary_acc)
+                    for rec in ml_zone_records:
+                        t_idx = rec.get('track_index')
+                        trk = kept[t_idx] if isinstance(t_idx, int) and 0 <= t_idx < len(kept) else None
+                        if trk is not None:
+                            rec.setdefault('final_boundary', trk.start if rec.get('is_opening') else max(0, trk.end - 1))
+                            rec['review_flagged'] = bool(getattr(trk.subtitle, 'review_flag', False))
+                            rec['review_reasons'] = list(getattr(trk.subtitle, 'review_reasons', ()) or ())
+                            rec['review_score'] = round(float(getattr(trk.subtitle, 'review_score', 0.0)), 4)
+                        ml_summary_acc['endpoints_evaluated'] += 1
+                        if rec.get('applied'):
+                            ml_summary_acc['endpoints_applied'] += 1
+                        fb = rec.get('fallback_reason')
+                        if fb:
+                            fb_counts = ml_summary_acc['fallback_counts']
+                            fb_counts[fb] = fb_counts.get(fb, 0) + 1
+                        emit_rec = rec if is_enhanced else {k: v for k, v in rec.items() if k != 'ml_alpha_curve'}
+                        if hasattr(diag_logger, 'log_ml_endpoint_packet'):
+                            diag_logger.log_ml_endpoint_packet(emit_rec)
+                    if hasattr(diag_logger, 'set_ml_boundary_summary'):
+                        diag_logger.set_ml_boundary_summary(ml_summary_acc)
                 results.append(output)
             stop_reasons: dict[str, int] = {}
             for edge in edges:
@@ -2923,7 +3330,161 @@ def refine_tracks(video: Video, candidates: list[list[PredictedSubtitle]], obser
             diag_logger, video, observations, tracks, survived_ids, drop_reasons,
             track_stages, slow_diag, one_diag, stats,
         )
+    _emit_progress("exporting", 100.0)
     return results
+
+
+def _assess_track_review_risk(
+    track: Track,
+    duration_ms: float,
+    total_frames: int,
+) -> tuple[bool, tuple[str, ...], float]:
+    """Fuse rule-layer, short-fragment, and active-ML signals into a timeline review flag.
+
+    Note: ``track.ml_endpoint_records`` is attached ONLY in ``active`` mode, guaranteeing
+    ``shadow`` and ``off`` modes produce identical review decisions and byte-identical ASS output.
+    """
+    reasons: list[str] = []
+    score = 0.0
+
+    def _add(tag: str, weight: float) -> None:
+        nonlocal score
+        if tag not in reasons:
+            reasons.append(tag)
+        score += weight
+
+    frame_span = max(0, track.end - track.start)
+    open_e = track.opening
+    close_e = track.closing
+    open_missing = open_e is None or open_e.template is None or open_e.reason == 'insufficient_stroke_evidence'
+    close_missing = close_e is None or close_e.template is None or close_e.reason == 'insufficient_stroke_evidence'
+    open_bg0 = bool(open_e is not None and open_e.template is not None and open_e.template.background_count == 0)
+    close_bg0 = bool(close_e is not None and close_e.template is not None and close_e.template.background_count == 0)
+
+    # 1. Ultra-short residual fragment (e.g. 1-2 frame faint cue like 05f #25)
+    if (frame_span <= 2 or duration_ms <= 85.0) and (
+        not track.verified or open_missing or close_missing or open_bg0 or close_bg0
+    ):
+        _add('short_residual_fragment', 1.0)
+
+    ml_meta: dict[str, dict[str, Any]] = getattr(track, 'ml_endpoint_records', None) or {}
+    prof = track.visibility_profile
+
+    for opening, side_key, edge in ((True, 'open', open_e), (False, 'close', close_e)):
+        prefix = 'open' if opening else 'close'
+        final_f = track.start if opening else max(0, track.end - 1)
+        orig_f = track.original[0] if opening else max(0, track.original[1] - 1)
+        if edge is not None and edge.boundary is not None:
+            rule_f = edge.boundary if opening else max(0, edge.boundary - 1)
+            rule_shift_f = abs(rule_f - edge.base)
+        else:
+            rule_shift_f = abs(final_f - orig_f)
+
+        bg_cnt = edge.template.background_count if (edge is not None and edge.template is not None) else 0
+        reason = edge.reason if edge is not None else 'no_edge'
+        at_clip_edge = (final_f <= 1) if opening else (final_f >= total_frames - 2)
+
+        ml_rec = ml_meta.get(side_key)
+        ml_applied = bool(ml_rec and ml_rec.get('applied'))
+        ml_fb = ml_rec.get('fallback_reason') if ml_rec else None
+        ml_risk = ml_rec.get('ml_risk_score') if ml_rec else None
+        ml_llr = ml_rec.get('ml_shift_llr') if ml_rec else None
+        ml_raw = ml_rec.get('ml_raw_boundary') if ml_rec else None
+        ml_rule_b = ml_rec.get('rule_boundary') if ml_rec else None
+        ml_final_b = ml_rec.get('final_boundary', ml_rule_b) if ml_rec else None
+
+        ml_confident_fix = (
+            ml_applied
+            and ml_fb is None
+            and ml_risk is not None and float(ml_risk) < 0.35
+            and ml_llr is not None and float(ml_llr) >= 5.0
+        )
+        ml_confirmed_rule = (
+            ml_rec is not None
+            and not ml_applied
+            and ml_fb is None
+            and ml_raw is not None and ml_rule_b is not None
+            and abs(int(ml_raw) - int(ml_rule_b)) <= 1
+            and ml_risk is not None and float(ml_risk) < 0.45
+        )
+        max_vis_risk = 0.0
+        if prof is not None:
+            rev = prof.opening_review if opening else prof.closing_review
+            max_vis_risk = max(float(rev.miss_score), float(rev.overextend_score))
+
+        # R1: Hard search window limit reached inside the video
+        if edge is not None and (edge.uncertain or reason == 'video_or_window_limit') and not at_clip_edge:
+            _add(f'{prefix}:video_or_window_limit', 1.0)
+
+        # R2: Stationary partial support / uncalibrated plateau with sizable shift (>= 5f)
+        # Distinguish genuine partial-support/uncalibrated stops from clean 0.0 background stops.
+        rej_resp = edge.responses.get(edge.rejected) if (edge is not None and edge.rejected is not None) else None
+        rejected_non_bg = bool(
+            rej_resp is not None and (rej_resp.level >= 1 or rej_resp.value >= 0.05)
+        )
+        if (reason in ('stationary_partial_support', 'uncalibrated_background_plateau')
+                and rule_shift_f >= 5
+                and (rejected_non_bg or reason == 'uncalibrated_background_plateau' or rule_shift_f >= 10)
+                and not ml_confident_fix and not ml_confirmed_rule):
+            _add(f'{prefix}:stationary_partial_shift', 0.90)
+
+        # R3: Suspicious large rule boundary shift (exempt normal calibrated fades & ML-confirmed edges)
+        if not ml_confident_fix and not ml_confirmed_rule and reason != 'hard_cut_exterior_cliff':
+            if rule_shift_f >= 22 or (
+                rule_shift_f >= 10 and (
+                    bg_cnt <= 2
+                    or reason in ('uncalibrated_background_plateau', 'video_or_window_limit')
+                    or max_vis_risk >= 0.65
+                )
+            ):
+                _add(f'{prefix}:large_rule_shift', 0.85)
+
+        # R4: Zero-background template under adjacent competition / ambiguity
+        if (edge is not None and edge.template is not None and bg_cnt == 0
+                and reason in ('ambiguous_shared_strokes', 'adjacent_track_competition', 'uncalibrated_background_plateau')
+                and not ml_confident_fix):
+            _add(f'{prefix}:zero_bg_contested', 0.80)
+
+        # R5: Rule-layer visibility profile high risk
+        if prof is not None and not ml_confident_fix and not ml_confirmed_rule:
+            if max_vis_risk >= 0.85:
+                _add(f'{prefix}:visibility_high_risk', 0.80)
+            elif max_vis_risk >= 0.72:
+                _add(f'{prefix}:visibility_moderate_risk', 0.45)
+
+        # Active-ML signals (never present in off / shadow modes)
+        if ml_rec is not None:
+            from .ml_boundary import ML_GUARDRAIL_VETO_REASONS
+
+            ml_div = abs(int(ml_raw) - int(ml_final_b)) if (ml_raw is not None and ml_final_b is not None) else 0
+            ml_rule_div = abs(int(ml_raw) - int(ml_rule_b)) if (ml_raw is not None and ml_rule_b is not None) else 0
+
+            # M1: Guardrail vetoed a sizable ML shift (>= 3f)
+            if ml_fb in ML_GUARDRAIL_VETO_REASONS and ml_div >= 3:
+                _add(f'{prefix}:ml_guardrail_veto({ml_fb})', 0.85)
+
+            # M2: Substantial ML vs rule divergence blocked by LLR gate
+            if (ml_fb == 'below_llr_threshold'
+                    and ml_rule_div >= 4
+                    and ml_llr is not None and float(ml_llr) >= 1.2):
+                _add(f'{prefix}:ml_llr_blocked_divergence', 0.80)
+
+            # M3: High ML risk score with boundary movement/uncertainty
+            if ml_risk is not None:
+                r_val = float(ml_risk)
+                if r_val >= 0.78 and (ml_rule_div >= 2 or rule_shift_f >= 3 or bg_cnt < 2):
+                    _add(f'{prefix}:ml_high_risk', 0.80)
+                elif r_val >= 0.65 and ml_rule_div >= 2:
+                    _add(f'{prefix}:ml_moderate_risk', 0.45)
+
+            # M4: Large applied ML shift on an uncertain / low-background edge
+            if (ml_applied and ml_rule_b is not None and ml_final_b is not None
+                    and abs(int(ml_final_b) - int(ml_rule_b)) >= 6
+                    and ((ml_risk is not None and float(ml_risk) >= 0.45) or bg_cnt < 2)):
+                _add(f'{prefix}:ml_large_shift_uncertain', 0.80)
+
+    flagged = score >= 0.80
+    return flagged, tuple(reasons), round(score, 4)
 
 
 def _estimate(track: Track, stamps: dict[int, float], sub: PredictedSubtitle, start: float, end: float) -> None:

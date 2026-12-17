@@ -9,10 +9,19 @@ from bisect import bisect_left, bisect_right
 from dataclasses import asdict, dataclass, field
 from difflib import SequenceMatcher
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Sequence
 
 import numpy as np
 
+from .ml_boundary import (
+    MAX_SEQ_LEN,
+    META_DIM,
+    PATCH_FRAMES,
+    PATCH_HEIGHT,
+    PATCH_WIDTH,
+    SEQ_CHANNELS,
+    EndpointFeaturePacket,
+)
 from .refinement_frames import WindowFrames
 from .stroke_template import Rect, StrokeResponse, StrokeTemplate, _highpass, _mad, build_template
 
@@ -1521,3 +1530,753 @@ def export_visibility_report(
         dst_html.write_text(doc, encoding='utf-8')
 
     return {'tracks': len(tracks), 'endpoints': len(rows)}
+
+
+def trim_zero_visibility_tail_plateau(
+    items: list[Track],
+    profiles: list[TrackVisibilityProfile],
+    vis_cfg: VisibilityConfig,
+    *,
+    one_notes: dict[tuple[int, bool], dict[str, Any]] | None = None,
+    max_trim_frames: int = 4,
+    vis_zero_eps: float = 1e-4,
+    plateau_delta_max: float = 0.008,
+    min_anchor_vis: float = 0.04,
+) -> dict[int, dict[str, Any]]:
+    """Conservatively trim trailing zero-visibility stationary noise plateau frames on closing edges.
+
+    Only applies to closing boundaries under adjacent_track_competition or narrow gap (< 4 frames),
+    where 1..max_trim_frames trailing frames inside [start, end) have calibrated visibility == 0.0
+    and flat raw_response, immediately preceded by a clearly visible frame (>= min_anchor_vis) on a
+    non-increasing fade-out slope.
+    """
+    trimmed: dict[int, dict[str, Any]] = {}
+    if not vis_cfg.enabled or vis_cfg.bypass_only:
+        return trimmed
+
+    for idx, (track, profile) in enumerate(zip(items, profiles)):
+        edge = track.closing
+        if edge is None or track.end - track.start <= 1:
+            continue
+
+        next_t = items[idx + 1] if idx + 1 < len(items) else None
+        gap = (next_t.start - track.end) if next_t is not None else None
+        narrow_or_competed = (
+            edge.reason == 'adjacent_track_competition'
+            or (gap is not None and 0 <= gap < 4)
+        )
+        if not narrow_or_competed:
+            continue
+
+        fv_by_frame = {fv.frame: fv for fv in profile.closing_frames}
+        zero_frames: list[FrameVisibility] = []
+        for offset in range(1, max_trim_frames + 1):
+            f = track.end - offset
+            if f <= track.start:
+                break
+            fv = fv_by_frame.get(f)
+            if fv is None or fv.visibility > vis_zero_eps:
+                break
+            zero_frames.append(fv)
+
+        k = len(zero_frames)
+        if k == 0 or track.end - k <= track.start:
+            continue
+
+        # Verify stationary raw_response plateau across trimmed frames (and outer frame if present).
+        zero_frames_asc = list(reversed(zero_frames))
+        plateau_series = [fv.raw_response for fv in zero_frames_asc]
+        outer_fv = fv_by_frame.get(track.end)
+        if outer_fv is not None and outer_fv.visibility <= vis_zero_eps:
+            plateau_series.append(outer_fv.raw_response)
+
+        if len(plateau_series) >= 2:
+            max_step = max(abs(b - a) for a, b in zip(plateau_series, plateau_series[1:]))
+            if max_step > plateau_delta_max:
+                continue
+        else:
+            # Single zero frame without an outer zero frame to confirm flatness: be conservative.
+            continue
+
+        # Verify an unambiguous visible frame immediately precedes the zero plateau.
+        anchor_f = track.end - k - 1
+        anchor_fv = fv_by_frame.get(anchor_f)
+        if anchor_fv is None or anchor_fv.visibility < min_anchor_vis:
+            continue
+        prev_anchor_fv = fv_by_frame.get(anchor_f - 1)
+        if prev_anchor_fv is not None and prev_anchor_fv.visibility < anchor_fv.visibility - 0.01:
+            continue
+
+        old_end = track.end
+        new_end = track.end - k
+        track.end = new_end
+        profile.final = (track.start, new_end)
+        profile.last_visible = new_end - 1
+
+        rev = profile.closing_review
+        rev.final_frame = new_end - 1
+        rev.shift_frames = (new_end - 1) - rev.preliminary_frame
+        rev.applied = True
+        rev.reason = 'zero_visibility_plateau_trimmed'
+        rev.unmodified_reason = None
+        rev.outer_rejected_frame = new_end
+        rev.outer_rejected_visibility = round(float(zero_frames_asc[0].visibility), 4)
+
+        for fv in zero_frames_asc:
+            fv.state = 'invisible'
+
+        info = {
+            'applied': True,
+            'reason': 'zero_visibility_plateau_trimmed',
+            'old_end': old_end,
+            'new_end': new_end,
+            'trimmed_frames': k,
+            'anchor_frame': anchor_f,
+            'anchor_visibility': round(float(anchor_fv.visibility), 4),
+            'plateau_raw_responses': [round(float(x), 4) for x in plateau_series],
+        }
+        trimmed[id(track)] = info
+        if one_notes is not None:
+            one_notes[(id(track), False)] = info
+
+    return trimmed
+
+
+def _union_rect(rects: Sequence[Rect], width: int, height: int, pad: int = 0) -> tuple[int, int, int, int]:
+    """Compute clipped union bounding box (x0, y0, x1, y1) of rects inside (width, height)."""
+    if not rects or width <= 0 or height <= 0:
+        return 0, 0, max(0, width), max(0, height)
+    x0 = max(0, min(int(r[0]) for r in rects) - pad)
+    y0 = max(0, min(int(r[1]) for r in rects) - pad)
+    x1 = min(width, max(int(r[2]) for r in rects) + pad)
+    y1 = min(height, max(int(r[3]) for r in rects) + pad)
+    if x1 <= x0 or y1 <= y0:
+        return 0, 0, width, height
+    return x0, y0, x1, y1
+
+
+def _rects_union_iou(rects_a: Sequence[Rect], rects_b: Sequence[Rect]) -> float:
+    """Compute spatial IoU between the union bounding boxes of two rect tuples."""
+    if not rects_a or not rects_b:
+        return 0.0
+    ax0 = min(int(r[0]) for r in rects_a)
+    ay0 = min(int(r[1]) for r in rects_a)
+    ax1 = max(int(r[2]) for r in rects_a)
+    ay1 = max(int(r[3]) for r in rects_a)
+    bx0 = min(int(r[0]) for r in rects_b)
+    by0 = min(int(r[1]) for r in rects_b)
+    bx1 = max(int(r[2]) for r in rects_b)
+    by1 = max(int(r[3]) for r in rects_b)
+
+    ix0, iy0 = max(ax0, bx0), max(ay0, by0)
+    ix1, iy1 = min(ax1, bx1), min(ay1, by1)
+    inter = max(0, ix1 - ix0) * max(0, iy1 - iy0)
+    if inter <= 0:
+        return 0.0
+    area_a = max(0, ax1 - ax0) * max(0, ay1 - ay0)
+    area_b = max(0, bx1 - bx0) * max(0, by1 - by0)
+    union = area_a + area_b - inter
+    if union <= 0:
+        return 0.0
+    return float(np.clip(inter / union, 0.0, 1.0))
+
+
+def _resize_rgb_uint8(crop: np.ndarray, out_h: int, out_w: int) -> np.ndarray:
+    """Pure-NumPy bilinear resize for RGB uint8 crops to fixed (out_h, out_w, 3)."""
+    if crop.size == 0 or crop.ndim != 3 or crop.shape[0] == 0 or crop.shape[1] == 0:
+        return np.zeros((out_h, out_w, 3), dtype=np.uint8)
+    src_h, src_w = crop.shape[:2]
+    if src_h == out_h and src_w == out_w:
+        return np.asarray(crop[:, :, :3], dtype=np.uint8)
+
+    y = np.linspace(0.0, max(0, src_h - 1), out_h, dtype=np.float32)
+    x = np.linspace(0.0, max(0, src_w - 1), out_w, dtype=np.float32)
+    y0 = np.floor(y).astype(np.intp)
+    x0 = np.floor(x).astype(np.intp)
+    y1 = np.minimum(y0 + 1, src_h - 1)
+    x1 = np.minimum(x0 + 1, src_w - 1)
+    wy = (y - y0)[:, None, None]
+    wx = (x - x0)[None, :, None]
+
+    img = crop[:, :, :3].astype(np.float32)
+    top = img[y0][:, x0] * (1.0 - wx) + img[y0][:, x1] * wx
+    bot = img[y1][:, x0] * (1.0 - wx) + img[y1][:, x1] * wx
+    out = top * (1.0 - wy) + bot * wy
+    return np.clip(np.rint(out), 0.0, 255.0).astype(np.uint8)
+
+
+def _absdiff_sum(
+    a: np.ndarray,
+    b: np.ndarray,
+    buf1: np.ndarray | None = None,
+    buf2: np.ndarray | None = None,
+) -> float:
+    """Exact sum of |a - b| using uint8 in-place max-min when possible (zero float32 copy)."""
+    if a.dtype == np.uint8 and b.dtype == np.uint8:
+        if buf1 is not None and buf2 is not None and buf1.shape == a.shape and buf2.shape == a.shape:
+            np.maximum(a, b, out=buf1)
+            np.minimum(a, b, out=buf2)
+            np.subtract(buf1, buf2, out=buf1)
+            return float(buf1.sum(dtype=np.uint64))
+        diff = np.maximum(a, b)
+        diff -= np.minimum(a, b)
+        return float(diff.sum(dtype=np.uint64))
+    return float(np.sum(np.abs(a.astype(np.float32) - b.astype(np.float32))))
+
+
+def compute_frame_motion_mae(
+    reader: WindowFrames,
+    zone: int,
+    frame_ids: Sequence[int],
+    rects: Sequence[Rect],
+    *,
+    images: dict[tuple[int, int], np.ndarray] | None = None,
+    zone_diff_cache: dict[tuple[int, int, int], float] | None = None,
+) -> dict[int, tuple[float, float, float]]:
+    """Compute sequence-directional (roi_mae_prev, roi_mae_next, bg_mae_prev) normalized to [0, 1].
+
+    Out-of-bounds entries (frame_id < 0) in `frame_ids` are skipped.
+    `roi` is the union box of `rects` clipped to image bounds; `bg` is the zone area outside `roi`
+    (falling back to a 2-pixel outer frame border if `roi` covers nearly the entire zone).
+
+    Uses exact algebraic complement (sum_bg = sum_whole - sum_roi) in uint8 and caches whole-zone
+    adjacent diffs in `zone_diff_cache` to avoid redundant full-frame float32 allocations.
+    """
+    ordered = [int(f) for f in frame_ids]
+    valid_set = {f for f in ordered if f >= 0}
+    if not valid_set:
+        return {}
+
+    if images is not None:
+        missing = {f for f in valid_set if (zone, f) not in images}
+        if missing:
+            images.update(reader.read(missing, {zone}))
+        ims = images
+    else:
+        ims = reader.read(valid_set, {zone})
+
+    sample_im: np.ndarray | None = None
+    for f in ordered:
+        if f >= 0 and (zone, f) in ims:
+            sample_im = ims[zone, f]
+            break
+    if sample_im is None:
+        return {}
+
+    h, w = sample_im.shape[:2]
+    channels = sample_im.shape[2] if sample_im.ndim == 3 else 1
+    rx0, ry0, rx1, ry1 = _union_rect(rects, w, h, pad=0)
+    roi_h, roi_w = max(0, ry1 - ry0), max(0, rx1 - rx0)
+    total_pixels = h * w
+    roi_pixels = roi_h * roi_w
+    bg_pixels = total_pixels - roi_pixels
+
+    use_border_fallback = bg_pixels < max(16, int(0.05 * total_pixels))
+    border_mask: np.ndarray | None = None
+    border_elems = 0
+    if use_border_fallback:
+        border_mask = np.zeros((h, w), dtype=bool)
+        border_h = min(2, h)
+        border_w = min(2, w)
+        border_mask[:border_h, :] = True
+        border_mask[h - border_h:, :] = True
+        border_mask[:, :border_w] = True
+        border_mask[:, w - border_w:] = True
+        border_elems = int(np.count_nonzero(border_mask)) * channels
+
+    roi_elems = roi_pixels * channels
+    bg_elems = bg_pixels * channels
+
+    whole_buf1: np.ndarray | None = None
+    whole_buf2: np.ndarray | None = None
+    roi_buf1: np.ndarray | None = None
+    roi_buf2: np.ndarray | None = None
+    if sample_im.dtype == np.uint8:
+        whole_buf1 = np.empty_like(sample_im)
+        whole_buf2 = np.empty_like(sample_im)
+        if roi_h > 0 and roi_w > 0:
+            roi_shape = (roi_h, roi_w, channels) if sample_im.ndim == 3 else (roi_h, roi_w)
+            roi_buf1 = np.empty(roi_shape, dtype=np.uint8)
+            roi_buf2 = np.empty(roi_shape, dtype=np.uint8)
+
+    n = len(ordered)
+    roi_prev_arr = [0.0] * n
+    roi_next_arr = [0.0] * n
+    bg_prev_arr = [0.0] * n
+    present = [f >= 0 and (zone, f) in ims for f in ordered]
+
+    # Compute each consecutive pair (ordered[i - 1], ordered[i]) ONCE and populate both
+    # roi_prev[i]/bg_prev[i] and roi_next[i - 1].
+    for i in range(1, n):
+        if not (present[i - 1] and present[i]):
+            continue
+        pf = ordered[i - 1]
+        f = ordered[i]
+        im_prev = ims[zone, pf]
+        im_cur = ims[zone, f]
+
+        roi_sum = (
+            _absdiff_sum(im_cur[ry0:ry1, rx0:rx1], im_prev[ry0:ry1, rx0:rx1], roi_buf1, roi_buf2)
+            if roi_elems > 0
+            else 0.0
+        )
+        roi_mae = float(np.clip(roi_sum / (roi_elems * 255.0), 0.0, 1.0)) if roi_elems > 0 else 0.0
+
+        if not use_border_fallback:
+            pair_key = (zone, pf, f) if pf < f else (zone, f, pf)
+            if zone_diff_cache is not None and pair_key in zone_diff_cache:
+                whole_sum = zone_diff_cache[pair_key]
+            else:
+                whole_sum = _absdiff_sum(im_cur, im_prev, whole_buf1, whole_buf2)
+                if zone_diff_cache is not None:
+                    zone_diff_cache[pair_key] = whole_sum
+            bg_sum = max(0.0, whole_sum - roi_sum)
+            bg_mae = float(np.clip(bg_sum / (bg_elems * 255.0), 0.0, 1.0)) if bg_elems > 0 else 0.0
+        else:
+            assert border_mask is not None
+            b_sum = _absdiff_sum(im_cur[border_mask], im_prev[border_mask])
+            bg_mae = float(np.clip(b_sum / (border_elems * 255.0), 0.0, 1.0)) if border_elems > 0 else 0.0
+
+        roi_prev_arr[i] = roi_mae
+        bg_prev_arr[i] = bg_mae
+        roi_next_arr[i - 1] = roi_mae
+
+    out: dict[int, tuple[float, float, float]] = {}
+    for i, f in enumerate(ordered):
+        if present[i]:
+            out[f] = (roi_prev_arr[i], roi_next_arr[i], bg_prev_arr[i])
+    return out
+
+
+def _ensure_cached_responses(
+    reader: WindowFrames,
+    edge: Edge,
+    cache: dict[int, StrokeResponse],
+    needed_ids: Sequence[int],
+    total_frames: int,
+    *,
+    images: dict[tuple[int, int], np.ndarray] | None = None,
+) -> None:
+    """Populate a local response cache without mutating edge.responses."""
+    tpl = edge.template
+    if tpl is None:
+        return
+    missing = {int(f) for f in needed_ids if 0 <= int(f) < total_frames and int(f) not in cache}
+    if not missing:
+        return
+    if images is not None:
+        to_read = {f for f in missing if (edge.zone, f) not in images}
+        if to_read:
+            images.update(reader.read(to_read, {edge.zone}))
+        ims = images
+    else:
+        ims = reader.read(missing, {edge.zone})
+    for f in sorted(missing):
+        im = ims.get((edge.zone, f))
+        if im is None:
+            continue
+        resp = tpl.response(*tpl.project(im))
+        if resp.level < 2 and f in edge.shifts:
+            shifted = tpl.project_shifted(im, *edge.shifts[f])
+            if shifted is not None and shifted.level == 2 and shifted.value >= max(0.22, resp.value + 0.13):
+                resp = shifted
+        cache[f] = resp
+
+
+def _response_block_stats(resp: StrokeResponse) -> tuple[float, float, float, float]:
+    """Return (block_p25, block_p75, block_iqr, block_std), falling back to resp.blocks for legacy objects."""
+    p25 = float(resp.block_p25)
+    p75 = float(resp.block_p75)
+    iqr = float(resp.block_iqr)
+    std = float(resp.block_std)
+    if p25 == 0.0 and p75 == 0.0 and std == 0.0 and resp.blocks.size > 0 and bool(np.any(resp.blocks != 0.0)):
+        q25, q75 = np.quantile(resp.blocks, [0.25, 0.75])
+        p25 = float(q25)
+        p75 = float(q75)
+        iqr = float(p75 - p25)
+        std = float(np.std(resp.blocks))
+    return p25, p75, iqr, std
+
+
+def extract_endpoint_sequence(
+    reader: WindowFrames,
+    stamps: Sequence[float],
+    total_frames: int,
+    track: Track,
+    *,
+    opening: bool,
+    rival_track: Track | None = None,
+    dump_patches: bool = False,
+    shared_resp_cache: dict[int, dict[int, StrokeResponse]] | None = None,
+    zone_diff_cache: dict[tuple[int, int, int], float] | None = None,
+) -> EndpointFeaturePacket | None:
+    """Extract variable-length millisecond-based physical features around one subtitle endpoint.
+
+    Strictly follows Blueprint Section 2.1–2.3:
+      - Dynamic ms window: outer >= 1000ms clamped to [12, 96], inner >= 2000ms clamped to [24, 160],
+        with plateau/quiet fallback extension up to MAX_SEQ_LEN=256.
+      - Unified outer->inner mirror orientation (opening ascending, closing reversed) with
+        rel_time_s < 0 outside, == 0 at pivot, > 0 inside.
+      - Pure physical 22-channel X_seq and 10-dim X_meta; never mutates edge.responses.
+    """
+    edge = track.opening if opening else track.closing
+    if edge is None or edge.template is None:
+        return None
+    total = min(int(total_frames), len(stamps))
+    if total <= 0:
+        return None
+
+    boundary_frame = int(track.start) if opening else int(track.end - 1)
+    if not (0 <= boundary_frame < total):
+        return None
+    boundary_pts_ms = float(stamps[boundary_frame])
+
+    w_out_ms = 1000.0
+    min_out_frames, max_out_frames = 12, 96
+    w_in_ms = 2000.0
+    min_in_frames, max_in_frames = 24, 160
+
+    out_step = -1 if opening else 1
+    in_step = 1 if opening else -1
+    avail_out = boundary_frame if opening else (total - 1 - boundary_frame)
+    avail_in = (total - boundary_frame) if opening else (boundary_frame + 1)
+
+    # 1. Dynamic millisecond-based outer & inner base lengths
+    out_len: int | None = None
+    max_probe_out = min(max_out_frames, avail_out)
+    for k in range(1, max_probe_out + 1):
+        f = boundary_frame + k * out_step
+        if abs(float(stamps[f]) - boundary_pts_ms) >= w_out_ms - 1e-6:
+            out_len = max(min_out_frames, min(max_out_frames, k))
+            break
+    if out_len is None:
+        out_len = max(min_out_frames, avail_out) if avail_out < max_out_frames else max_out_frames
+
+    in_len: int | None = None
+    max_probe_in = min(max_in_frames - 1, avail_in - 1)
+    for k in range(1, max_probe_in + 1):
+        f = boundary_frame + k * in_step
+        if abs(float(stamps[f]) - boundary_pts_ms) >= w_in_ms - 1e-6:
+            in_len = max(min_in_frames, min(max_in_frames, k + 1))
+            break
+    if in_len is None:
+        in_len = max(min_in_frames, avail_in) if avail_in < max_in_frames else max_in_frames
+
+    # Local or zone-shared read-only copy of edge responses (never mutate edge.responses)
+    if shared_resp_cache is not None:
+        resp_cache = shared_resp_cache.setdefault(id(edge), dict(edge.responses))
+    else:
+        resp_cache = dict(edge.responses)
+
+    def _window_valid_ids(o_len: int, i_len: int) -> list[int]:
+        ids: list[int] = []
+        for pos in range(o_len + i_len):
+            f = boundary_frame + (pos - o_len) * in_step
+            if 0 <= f < total:
+                ids.append(f)
+        return ids
+
+    # Read base window in a single ascending pass so response evaluation, motion MAE,
+    # and rival response lookup reuse the exact same decoded frames without backward seeks.
+    base_ids = _window_valid_ids(out_len, in_len)
+    win_images: dict[tuple[int, int], np.ndarray] = dict(reader.read(set(base_ids), {edge.zone}))
+    _ensure_cached_responses(reader, edge, resp_cache, base_ids, total, images=win_images)
+
+    # 2. Fallback dynamic extension if inner stable 5-frame plateau or outer quiet tail not yet reached
+    def _has_inner_plateau(i_len: int) -> bool:
+        inner_resps: list[StrokeResponse] = []
+        for k in range(i_len):
+            f = boundary_frame + k * in_step
+            if 0 <= f < total and f in resp_cache:
+                inner_resps.append(resp_cache[f])
+        if len(inner_resps) < 5:
+            return False
+        vals = [float(r.value) for r in inner_resps]
+        sups = [float(r.support) for r in inner_resps]
+        for j in range(len(vals) - 4):
+            w_vals = vals[j:j + 5]
+            w_sups = sups[j:j + 5]
+            vmin, vmax = min(w_vals), max(w_vals)
+            if min(w_sups) < 0.65:
+                continue
+            if vmin >= 0.88:
+                return True
+            if vmin >= 0.75 and (vmax - vmin) <= 0.08 and (w_vals[-1] - w_vals[0]) <= 0.04:
+                return True
+        return False
+
+    while (not _has_inner_plateau(in_len)) and in_len < avail_in and (out_len + in_len) < MAX_SEQ_LEN:
+        grow = min(16, avail_in - in_len, MAX_SEQ_LEN - out_len - in_len)
+        if grow <= 0:
+            break
+        # When growing backward in frame index (closing inner), prefetch up to 64 frames in one
+        # ascending read to avoid repeating backward FFmpeg seeks every 16 frames.
+        if in_step < 0:
+            prefetch_span = min(64, avail_in - in_len, MAX_SEQ_LEN - out_len - in_len)
+            prefetch_ids = {
+                boundary_frame + k * in_step
+                for k in range(in_len, in_len + prefetch_span)
+                if 0 <= boundary_frame + k * in_step < total
+                and (edge.zone, boundary_frame + k * in_step) not in win_images
+            }
+            if prefetch_ids:
+                win_images.update(reader.read(prefetch_ids, {edge.zone}))
+        new_ids = [boundary_frame + k * in_step for k in range(in_len, in_len + grow)]
+        in_len += grow
+        _ensure_cached_responses(reader, edge, resp_cache, new_ids, total, images=win_images)
+
+    def _has_outer_quiet(o_len: int) -> bool:
+        tail: list[StrokeResponse] = []
+        for k in range(o_len, 0, -1):
+            f = boundary_frame + k * out_step
+            if 0 <= f < total and f in resp_cache:
+                tail.append(resp_cache[f])
+                if len(tail) >= 5:
+                    break
+        if len(tail) < 5:
+            return False
+        return all(abs(float(r.value)) <= 0.08 and float(r.support) < 0.45 for r in tail)
+
+    while (not _has_outer_quiet(out_len)) and out_len < avail_out and (out_len + in_len) < MAX_SEQ_LEN:
+        grow = min(16, avail_out - out_len, MAX_SEQ_LEN - out_len - in_len)
+        if grow <= 0:
+            break
+        # When growing backward in frame index (opening outer), prefetch up to 64 frames in one
+        # ascending read to avoid repeating backward FFmpeg seeks every 16 frames.
+        if out_step < 0:
+            prefetch_span = min(64, avail_out - out_len, MAX_SEQ_LEN - out_len - in_len)
+            prefetch_ids = {
+                boundary_frame + k * out_step
+                for k in range(out_len + 1, out_len + prefetch_span + 1)
+                if 0 <= boundary_frame + k * out_step < total
+                and (edge.zone, boundary_frame + k * out_step) not in win_images
+            }
+            if prefetch_ids:
+                win_images.update(reader.read(prefetch_ids, {edge.zone}))
+        new_ids = [boundary_frame + k * out_step for k in range(out_len + 1, out_len + grow + 1)]
+        out_len += grow
+        _ensure_cached_responses(reader, edge, resp_cache, new_ids, total, images=win_images)
+
+    seq_len = out_len + in_len
+    pivot = out_len
+
+    # 3. Build unified outer->inner frame_ids and pts_ms arrays
+    frame_ids = np.full(seq_len, -1, dtype=np.int32)
+    pts_ms = np.zeros(seq_len, dtype=np.float64)
+    for pos in range(seq_len):
+        raw_f = boundary_frame + (pos - pivot) * in_step
+        if 0 <= raw_f < total:
+            frame_ids[pos] = raw_f
+            pts_ms[pos] = float(stamps[raw_f])
+
+    valid_fids = [int(f) for f in frame_ids if int(f) >= 0]
+    win_min_f = min(valid_fids) if valid_fids else 0
+    win_max_f = max(valid_fids) if valid_fids else 0
+
+    # 4. Local quiet baseline & plateau denominator for calibrated_vis (pure physical, no rule states)
+    rival_orig_s, rival_orig_e = (-1, -1)
+    if rival_track is not None:
+        rival_orig_s, rival_orig_e = int(rival_track.original[0]), int(rival_track.original[1])
+
+    outer_vals_clean: list[float] = []
+    outer_vals_all: list[float] = []
+    for pos in range(pivot):
+        f = int(frame_ids[pos])
+        if f >= 0 and f in resp_cache:
+            v = float(resp_cache[f].value)
+            outer_vals_all.append(v)
+            if rival_track is None or not (rival_orig_s <= f < rival_orig_e):
+                outer_vals_clean.append(v)
+
+    bg_pool = outer_vals_clean if outer_vals_clean else outer_vals_all
+    if bg_pool:
+        arr_bg = np.asarray(bg_pool, dtype=np.float64)
+        min_abs = float(np.min(np.abs(arr_bg)))
+        quiet_mask = np.abs(arr_bg) <= max(0.030, min_abs + 0.025)
+        bg_base = float(np.median(arr_bg[quiet_mask])) if int(np.count_nonzero(quiet_mask)) >= 2 else float(np.median(arr_bg))
+    else:
+        bg_base = 0.0
+
+    inner_vals = [float(resp_cache[int(frame_ids[pos])].value) for pos in range(pivot, seq_len)
+                  if int(frame_ids[pos]) >= 0 and int(frame_ids[pos]) in resp_cache]
+    plateau_val = float(np.quantile(inner_vals, 0.80)) if inner_vals else 1.0
+    plateau_denom = max(0.35, plateau_val - bg_base)
+
+    # 5. Frame-to-frame motion MAE in unified sequence direction (reusing win_images + zone_diff_cache)
+    motion_map = compute_frame_motion_mae(
+        reader,
+        edge.zone,
+        frame_ids.tolist(),
+        edge.anchor.rects,
+        images=win_images,
+        zone_diff_cache=zone_diff_cache,
+    )
+
+    # 6. Rival track responses (read-only cache, reusing shared_resp_cache & win_images)
+    rival_edge: Edge | None = None
+    rival_resp_cache: dict[int, StrokeResponse] = {}
+    rival_in_scope = False
+    if rival_track is not None:
+        rival_edge = (rival_track.closing if opening else rival_track.opening) or rival_track.opening or rival_track.closing
+        r_lo = min(int(rival_track.start), rival_orig_s)
+        r_hi = max(int(rival_track.end), rival_orig_e)
+        rival_in_scope = bool(valid_fids) and (r_lo <= win_max_f and r_hi > win_min_f)
+        if rival_in_scope and rival_edge is not None and rival_edge.template is not None:
+            if shared_resp_cache is not None:
+                rival_resp_cache = shared_resp_cache.setdefault(id(rival_edge), dict(rival_edge.responses))
+            else:
+                rival_resp_cache = dict(rival_edge.responses)
+            _ensure_cached_responses(reader, rival_edge, rival_resp_cache, valid_fids, total, images=win_images)
+
+    # 7. Populate 22-channel X_seq [L, 22]
+    x_seq = np.zeros((seq_len, SEQ_CHANNELS), dtype=np.float32)
+    orig_s, orig_e = int(track.original[0]), int(track.original[1])
+
+    for pos in range(seq_len):
+        f = int(frame_ids[pos])
+        if f < 0 or f not in resp_cache:
+            continue
+        resp = resp_cache[f]
+
+        rel_s = ((pts_ms[pos] - boundary_pts_ms) if opening else (boundary_pts_ms - pts_ms[pos])) / 1000.0
+        rel_s = float(np.clip(rel_s, -5.0, 5.0))
+
+        if pos > 0 and int(frame_ids[pos - 1]) >= 0 and x_seq[pos - 1, 0] > 0.5:
+            dt_ms = abs(pts_ms[pos] - pts_ms[pos - 1])
+            log_dt = float(np.clip(np.log1p(dt_ms / 33.333), 0.0, 4.0))
+        else:
+            log_dt = 0.0
+
+        in_orig = 1.0 if (orig_s <= f < orig_e) else 0.0
+        raw_resp = float(np.clip(resp.value, -1.5, 2.5))
+        cal_vis = float(np.clip((resp.value - bg_base) / plateau_denom, -0.5, 2.0))
+        ctrl_resp = float(np.clip(resp.control, 0.0, 2.5))
+        snr_margin = float(np.clip((resp.value - 0.55 * resp.control) / max(float(resp.noise), 0.01), -10.0, 30.0))
+        blk_sup = float(np.clip(resp.support, 0.0, 1.0))
+        pos_frac = float(np.clip(np.mean(resp.blocks > 0.0), 0.0, 1.0)) if resp.blocks.size else 0.0
+        p25, p75, iqr, std = _response_block_stats(resp)
+        p25 = float(np.clip(p25, -1.5, 2.5))
+        p75 = float(np.clip(p75, -1.5, 2.5))
+        iqr = float(np.clip(iqr, 0.0, 3.0))
+        std = float(np.clip(std, 0.0, 2.0))
+
+        roi_prev, roi_next, bg_prev = motion_map.get(f, (0.0, 0.0, 0.0))
+        ratio = float(np.clip(roi_prev / (bg_prev + 0.004), 0.0, 20.0))
+
+        if rival_in_scope:
+            r_resp = rival_resp_cache.get(f)
+            r_raw = float(np.clip(r_resp.value, -1.5, 2.5)) if r_resp is not None else 0.0
+            r_sup = float(np.clip(r_resp.support, 0.0, 1.0)) if r_resp is not None else 0.0
+            r_in_orig = 1.0 if (rival_orig_s <= f < rival_orig_e) else 0.0
+            r_exists = 1.0
+        else:
+            r_raw = r_sup = r_in_orig = r_exists = 0.0
+
+        x_seq[pos, 0] = 1.0
+        x_seq[pos, 1] = rel_s
+        x_seq[pos, 2] = log_dt
+        x_seq[pos, 3] = in_orig
+        x_seq[pos, 4] = raw_resp
+        x_seq[pos, 5] = cal_vis
+        x_seq[pos, 6] = ctrl_resp
+        x_seq[pos, 7] = snr_margin
+        x_seq[pos, 8] = blk_sup
+        x_seq[pos, 9] = pos_frac
+        x_seq[pos, 10] = p25
+        x_seq[pos, 11] = p75
+        x_seq[pos, 12] = iqr
+        x_seq[pos, 13] = std
+        x_seq[pos, 14] = roi_prev
+        x_seq[pos, 15] = roi_next
+        x_seq[pos, 16] = bg_prev
+        x_seq[pos, 17] = ratio
+        x_seq[pos, 18] = r_raw
+        x_seq[pos, 19] = r_sup
+        x_seq[pos, 20] = r_in_orig
+        x_seq[pos, 21] = r_exists
+
+    # 8. Populate 10-dim static metadata X_meta
+    qs = edge.template.quality_summary()
+    avg_dt = float(np.median(np.diff(stamps[:total]))) if total >= 2 else 33.333
+
+    def _end_time_ms(end_excl: int) -> float:
+        if 0 <= end_excl < total:
+            return float(stamps[end_excl])
+        last_idx = max(0, min(total - 1, end_excl - 1))
+        return float(stamps[last_idx]) + avg_dt
+
+    orig_s_clamped = max(0, min(total - 1, orig_s))
+    orig_dur_ms = max(0.0, _end_time_ms(orig_e) - float(stamps[orig_s_clamped]))
+
+    if rival_track is not None:
+        if opening:
+            gap_ms = max(0.0, float(stamps[orig_s_clamped]) - _end_time_ms(rival_orig_e))
+        else:
+            r_start_clamped = max(0, min(total - 1, rival_orig_s))
+            gap_ms = max(0.0, float(stamps[r_start_clamped]) - _end_time_ms(orig_e))
+        log_neighbor_gap = float(np.log1p(gap_ms / 1000.0))
+        rival_iou = _rects_union_iou(edge.anchor.rects, rival_edge.anchor.rects) if rival_edge is not None else 0.0
+    else:
+        log_neighbor_gap = float(np.log1p(10.0))
+        rival_iou = 0.0
+
+    x_meta = np.asarray(
+        [
+            1.0 if opening else 0.0,
+            float(np.log1p(max(0.0, qs['valid_block_count']))),
+            float(np.log1p(max(0.0, qs['background_count']))),
+            float(np.log1p(max(0.0, qs['clear_count']))),
+            float(np.log1p(max(0.0, qs['scale_median']))),
+            float(np.clip(qs['noise_median'], 0.0, 2.0)),
+            float(min(qs['line_count'], 3.0) / 3.0),
+            float(np.log1p(orig_dur_ms / 1000.0)),
+            log_neighbor_gap,
+            rival_iou,
+        ],
+        dtype=np.float32,
+    )
+
+    x_seq = np.nan_to_num(x_seq, nan=0.0, posinf=0.0, neginf=0.0).astype(np.float32)
+    x_meta = np.nan_to_num(x_meta, nan=0.0, posinf=0.0, neginf=0.0).astype(np.float32)
+
+    # 9. Optional +-6 frame RGB patches [13, 48, 192, 3] uint8 around pivot
+    patches: np.ndarray | None = None
+    if dump_patches:
+        patches = np.zeros((PATCH_FRAMES, PATCH_HEIGHT, PATCH_WIDTH, 3), dtype=np.uint8)
+        half = PATCH_FRAMES // 2
+        patch_fids: list[int] = []
+        for offset in range(-half, half + 1):
+            pos = pivot + offset
+            if 0 <= pos < seq_len and int(frame_ids[pos]) >= 0:
+                patch_fids.append(int(frame_ids[pos]))
+        if patch_fids:
+            missing_p = {f for f in patch_fids if (edge.zone, f) not in win_images}
+            if missing_p:
+                win_images.update(reader.read(missing_p, {edge.zone}))
+            for idx_p, offset in enumerate(range(-half, half + 1)):
+                pos = pivot + offset
+                if not (0 <= pos < seq_len):
+                    continue
+                f = int(frame_ids[pos])
+                if f < 0:
+                    continue
+                im = win_images.get((edge.zone, f))
+                if im is None:
+                    continue
+                ih, iw = im.shape[:2]
+                x0, y0, x1, y1 = _union_rect(edge.anchor.rects, iw, ih, pad=4)
+                patches[idx_p] = _resize_rgb_uint8(im[y0:y1, x0:x1], PATCH_HEIGHT, PATCH_WIDTH)
+
+    return EndpointFeaturePacket(
+        x_seq=x_seq,
+        x_meta=x_meta,
+        pivot=pivot,
+        frame_ids=frame_ids,
+        pts_ms=pts_ms,
+        is_opening=bool(opening),
+        boundary_frame=boundary_frame,
+        track_start=int(track.start),
+        track_end=int(track.end),
+        zone=int(edge.zone),
+        patches=patches,
+    )

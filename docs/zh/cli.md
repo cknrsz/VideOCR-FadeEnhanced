@@ -1,8 +1,8 @@
 # VideOCR-FadeEnhanced · 命令行版本（CLI）使用说明
 
-[English](../cli.md) · [新增功能](features.md) · [工作原理](architecture.md) · [Hayai](hayai.md) · [诊断日志](diagnostic-logging.md) · [实测](benchmarks.md) · [局限](known-limitations.md)
+[English](../cli.md) · [新增功能](features.md) · [工作原理](architecture.md) · [Hayai](hayai.md) · [诊断日志](diagnostic-logging.md) · [实测](benchmarks.md) · [局限](known-limitations.md) · [详尽流程](../workflow_detailed.md)
 
-适用于 **开发快照（2026-12-13）**。命令和默认值以本项目的 Windows 便携版为准。命令行可以直接读取视频中的硬字幕，生成 SRT 或 ASS 文件，无需先打开图形界面。
+适用于 **当前增强版（1.7.0）**。命令和默认值以本项目的 Windows 便携版为准。命令行可以直接读取视频中的硬字幕，生成 SRT 或 ASS 文件，无需先打开图形界面。
 
 ## 使用说明
 
@@ -81,8 +81,9 @@ Dockerfile 用于本地构建。上游镜像不代表增强版，Linux 和 Docke
 - 先缩小识别区域，再尝试提高识别图像宽度。尽量包含完整笔画、标点和两侧余量。
 - 想减少短句漏检，先试 `--frames_to_skip 0`。如果仍有遗漏，再检查帧过滤、最短时长和检测框。
 - 启用边界恢复会回看原片。关闭拼接通常也会增加处理时间，建议用同一片段分别对照。
-- 用 `true` 和 `false` 写开关，避免使用 `1`、`yes` 或中文。除下文注明的两个可省值开关外，布尔参数都需要跟值。
+- 用 `true` 和 `false` 写开关，避免使用 `1`、`yes` 或中文。除下文注明的三个可省值开关（`--refine_subtitle_tracks`、`--restore_fade_animation`、`--ass_review_hints`）外，布尔参数都需要跟值。
 - 路径含空格时请保留双引号。参数使用两个英文短横线，名称中的下划线也要保留。
+- CLI 与 GUI 默认值相互独立：两者均默认 `--frames_to_skip 1`、`--ssim_threshold 90`，但 GUI 默认使用 `block_mae`、`--ocr_image_max_width 1500`、`--max_merge_gap 0.2`、`--min_subtitle_duration 0`。
 
 ## 命令行参数说明（CLI 版本）
 
@@ -183,7 +184,7 @@ Dockerfile 用于本地构建。上游镜像不代表增强版，Linux 和 Docke
 
 - `--frames_to_skip`
 
-  每处理一帧后跳过的帧数，非负整数，默认 `1`，即隔一帧取一帧。设为 `0` 时不主动跳帧，后续过滤和分组仍然有效。
+  每处理一帧后跳过的帧数，非负整数，CLI 与 GUI 均默认 `1`，即隔一帧取一帧。设为 `0` 时不主动跳帧，后续过滤和分组仍然有效。
 
 - `--frame_change_method`
 
@@ -191,7 +192,11 @@ Dockerfile 用于本地构建。上游镜像不代表增强版，Linux 和 Docke
 
 - `--ssim_threshold`
 
-  SSIM 阈值，整数 0 至 100，默认 `94`。相似度高于阈值时跳过该帧。数值越高，通常保留的帧越多。使用 `--frame_change_method ssim --ssim_threshold 100` 可关闭首轮相似帧过滤，后续仍可能合并相似画面。
+  SSIM 阈值，整数 0 至 100，默认 `90`。相似度高于阈值时跳过该帧。数值越高，通常保留的帧越多。使用 `--frame_change_method ssim --ssim_threshold 100` 可关闭首轮相似帧过滤，后续仍可能合并相似画面。
+
+- `--tight_ssim_threshold`
+
+  Step 2b 紧框分组阶段的 SSIM 相似度阈值，整数 0 至 100，默认 `80`。同一矩形组内相邻帧各行文字紧框的 SSIM 均高于该值时合并为同一识别批次；等于或低于该值时切分新批次（调高可减少文字微变被合批漏认，调低可减少重复识别）。
 
 - `--block_size`
 
@@ -241,9 +246,21 @@ Dockerfile 用于本地构建。上游镜像不代表增强版，Linux 和 Docke
 
   默认 `false`。开启后利用清晰字幕的笔画回看原片，尝试找回漏掉的首尾帧、处理残句和复核换句。SRT 和 ASS 均可使用。单写参数名等同于 `true`。
 
+- `--boundary_model`
+
+  1D-CNN 边界与透明度联合模型模式，可选 `off`、`shadow`（仅运行推理与日志评估，不改字幕结果，输出与 `off` 逐字节一致）、`active`。默认未显式指定：当 `--refine_subtitle_tracks true` 且提供了 `--boundary_model_path` 或检测到内置权重 `models/boundary_tcn_v1.npz` 时，CLI 自动设为 `active`（否则 `off`）；显式传参始终优先（GUI 开启边界恢复时默认联动勾选 ML 边界判别，对应 `active`；直接调用 Python API 时默认 `'off'`）。
+
+- `--boundary_model_path`
+
+  默认未设置。可选传入自定义的 `.npz` 或 `.onnx` 权重文件路径供 `--boundary_model` 使用；省略时在 `shadow`/`active` 下优先查找内置 `models/boundary_tcn_v1.npz`。
+
 - `--restore_fade_animation`
 
   默认 `false`。估计渐变时长，在有足够证据时写入 ASS 动画。单写参数名等同于 `true`。必须同时输出 ASS 并开启边界恢复，否则命令会报错。
+
+- `--ass_review_hints`
+
+  默认 `false`。对高风险边界与极短残句在 ASS `Effect` 栏写入复核提示（如 `待复核(入场)`、`待复核(出场)`、`待复核(入场+出场)`、`待复核(短残句)`、`建议复核时间轴`）。单写参数名等同于 `true`。仅在输出 ASS 且开启边界恢复时生效；输出 SRT 或关闭恢复时静默禁用（不报错）。
 
 - `--refinement_debug`
 

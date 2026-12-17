@@ -185,6 +185,9 @@
     "cli_starting_lens": "Starte Google Lens CLI...",
     "lbl_frame": "Bild",
     "cli_starting_paddleocr": "Starte PaddleOCR...",
+    "cli_exporting_hayai_crops": "Exportiere Hayai-Zeilenausschnitte: {} / {}",
+    "cli_starting_hayai": "Starte Hayai (Modell wird überprüft und geladen)...",
+    "cli_planning_hayai_batches": "Plane Hayai-OCR-Batches für {} Bild(er)...",
     "cli_generating_subs": "Erstelle Untertitel...",
     "log_reached_end": "Endzeit erreicht. Vorgang wird gestoppt.",
     "cli_note_lens_no_rec_images": "Hinweis: Google Lens unterstützt das Speichern von OCR-Bildern noch nicht; es werden nur Erkennungsbilder gespeichert.",
@@ -274,5 +277,9 @@
     "lbl_ocr_logs_dir": "OCR-Protokoll-Ausgabeverzeichnis:",
     "tip_ocr_logs_dir": "Stammordner für OCR-Diagnoseprotokolle.\nBehält automatisch nur die letzten 3 abgeschlossenen Läufe. Deaktiviert, sofern „OCR-Diagnoseprotokolle speichern“ nicht aktiviert ist.",
     "btn_open_folder": "Öffnen",
-    "error_log_dir_not_found": "Protokollverzeichnis existiert noch nicht:\n{}"
+    "error_log_dir_not_found": "Protokollverzeichnis existiert noch nicht:\n{}",
+    "chk_use_ml_boundary": "ML-Grenzverfeinerung verwenden (1D-CNN)",
+    "tip_use_ml_boundary": "Standardmäßig aktiviert, wenn die Untertitel-Grenzwiederherstellung eingeschaltet ist. Verwendet das integrierte 1D-CNN-Modell.",
+    "chk_ass_review_hints": "Zeitachsen-Prüfhinweise in ASS-Effect-Spalte markieren (nur ASS)",
+    "tip_ass_review_hints": "Wählen Sie ASS und aktivieren Sie die Grenzwiederherstellung, um verdächtige Zeilen in der Effect-Spalte zu markieren."
 }

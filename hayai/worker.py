@@ -134,7 +134,11 @@ class Recognizer:
             raise ValueError("Invalid batch size")
         # Header-only planning keeps memory bounded even for long videos.
         headers = [{"path": item["path"]} for item in records]
+        started = False
         for _, indices, _ in self.processor.plan_batches(headers, batch_size=size):
+            if not started:
+                print("HAYAI_STAGE:ocr_started", flush=True)
+                started = True
             yield from self._recognize_batch([records[i] for i in indices], size)
 
     def _recognize_batch(self, records, size):
@@ -167,6 +171,7 @@ def main():
     started = time.monotonic()
     records = [json.loads(line) for line in (job / "requests.jsonl").read_text("utf8").splitlines()]
     engine = Recognizer(sys.argv[2] == "cuda")
+    print("HAYAI_STAGE:planning_batches", flush=True)
     with (job / "results.jsonl").open("x", encoding="utf8") as output:
         for i, result in enumerate(engine.recognize(records), 1):
             print(json.dumps(result, ensure_ascii=False, allow_nan=False), file=output, flush=True)

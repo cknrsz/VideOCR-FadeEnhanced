@@ -62,3 +62,7 @@ ENV/
 /*.p12
 /portable_mode.txt
 /tests/temporal_refinement_results.md
+/NotebookLM_Export_Latest/
+/tools/
+/docs/ml_boundary_and_alpha_plan.md
+/models/boundary_tcn_v1.onnx

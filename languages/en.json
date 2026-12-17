@@ -190,7 +190,16 @@
     "cli_starting_lens": "Starting Google Lens CLI...",
     "lbl_frame": "Frame",
     "cli_starting_paddleocr": "Starting PaddleOCR...",
+    "cli_exporting_hayai_crops": "Exporting Hayai line crops: {} / {}",
+    "cli_starting_hayai": "Starting Hayai (verifying and loading model)...",
+    "cli_planning_hayai_batches": "Planning Hayai OCR batches for {} image(s)...",
     "cli_generating_subs": "Generating subtitles...",
+    "cli_refining_anchors": "Building subtitle anchors...",
+    "cli_refining_scanning": "Scanning fade boundaries...",
+    "cli_refining_merging": "Merging & resolving subtitle tracks...",
+    "cli_refining_visibility": "Analyzing visibility & reviewing boundaries...",
+    "cli_refining_exporting": "Finalizing subtitles...",
+    "eta_refining": "ETA Refining",
     "log_reached_end": "Reached end time. Stopping.",
     "cli_note_lens_no_rec_images": "Note: Google Lens doesn't support saving recognition images yet; only detection images will be saved.",
     "unknown": "unknown",
@@ -285,5 +294,9 @@
     "lbl_ocr_logs_dir": "OCR Log Output Directory:",
     "tip_ocr_logs_dir": "Root folder where diagnostic OCR logs and run artifacts are saved.\nAutomatic retention keeps only the last 3 finished runs. Disabled unless \"Save OCR Diagnostic Logs\" is enabled.",
     "btn_open_folder": "Open",
-    "error_log_dir_not_found": "Log directory does not exist yet:\n{}"
+    "error_log_dir_not_found": "Log directory does not exist yet:\n{}",
+    "chk_use_ml_boundary": "Use ML boundary refinement (1D-CNN)",
+    "tip_use_ml_boundary": "Enabled by default when subtitle boundary recovery is on. Uses the bundled 1D-CNN model to refine fade/hard-cut endpoints.",
+    "chk_ass_review_hints": "Mark timeline review hints in ASS Effect column (ASS only)",
+    "tip_ass_review_hints": "Select ASS and enable subtitle boundary recovery to mark suspicious cues in the ASS Effect column for manual review."
 }
